@@ -1,4 +1,4 @@
-// api/parse.js
+// parse.js
 // Vercel Serverless Function (CommonJS) — Gemini 3.5 Flash-Lite Multimodal Planner Parser
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
