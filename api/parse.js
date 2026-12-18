@@ -1,5 +1,5 @@
 // api/parse.js
-// Vercel Serverless Function (CommonJS) — Gemini 3.5 Flash-Lite Multimodal Planner Parser
+// Vercel Serverless Function (CommonJS) — Gemini Multimodal Parser with Auto-Fallback
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
 const ALLOWED_MIME_PREFIXES = [
@@ -7,6 +7,12 @@ const ALLOWED_MIME_PREFIXES = [
   "application/pdf",
   "text/plain",
   "text/csv"
+];
+
+const MODEL_FALLBACK_LIST = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash"
 ];
 
 function setCorsHeaders(res) {
@@ -74,6 +80,12 @@ function sanitizeParsedOutput(raw) {
     summary,
     lectures
   };
+}
+
+function isRetryableStatus(status, message) {
+  if (status === 429 || status === 500 || status === 503 || status === 504) return true;
+  const lower = String(message || "").toLowerCase();
+  return lower.includes("high demand") || lower.includes("overloaded") || lower.includes("unavailable");
 }
 
 module.exports = async (req, res) => {
@@ -187,8 +199,6 @@ module.exports = async (req, res) => {
     '{"start_date": "2026-12-18", "deadline": "2026-12-31", "daily_hours": 6.5, "speed_adjustments": {"Subject Name": 0}, "summary": "Imported 24 pending lectures starting from Lecture 12.", "lectures": [{"subject": "Exact Subject Name", "lecture": "Lecture title", "duration_mins": 90}]}'
   ].join("\n");
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
-
   const payload = {
     systemInstruction: {
       parts: [{ text: systemInstruction }]
@@ -204,48 +214,61 @@ module.exports = async (req, res) => {
     }
   };
 
-  try {
-    const apiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+  let lastStatus = 500;
+  let lastErrorMsg = "All Gemini models are currently busy. Please try again in a moment.";
 
-    const data = await apiRes.json().catch(() => null);
+  for (const model of MODEL_FALLBACK_LIST) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    if (!apiRes.ok) {
-      const msg = data?.error?.message || `Gemini API returned HTTP ${apiRes.status}.`;
-      return res.status(apiRes.status).json({ error: msg });
-    }
-
-    const candidateText = data?.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || "")
-      .join("")
-      .trim();
-
-    if (!candidateText) {
-      return res.status(502).json({
-        error: "Gemini returned an empty response. Try clearer images or shorter instructions."
-      });
-    }
-
-    let parsed;
     try {
-      const cleaned = candidateText
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      parsed = JSON.parse(cleaned);
-    } catch {
-      return res.status(502).json({
-        error: "Gemini response could not be parsed as valid JSON. Please try again with a smaller batch."
+      const apiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
       });
-    }
 
-    return res.status(200).json(sanitizeParsedOutput(parsed));
-  } catch (err) {
-    return res.status(500).json({
-      error: `Request to Gemini failed: ${err?.message || "Unknown network error"}`
-    });
+      const data = await apiRes.json().catch(() => null);
+
+      if (!apiRes.ok) {
+        const msg = data?.error?.message || `Gemini API returned HTTP ${apiRes.status}.`;
+        lastStatus = apiRes.status;
+        lastErrorMsg = msg;
+        if (isRetryableStatus(apiRes.status, msg)) {
+          continue;
+        }
+        return res.status(apiRes.status).json({ error: msg });
+      }
+
+      const candidateText = data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || "")
+        .join("")
+        .trim();
+
+      if (!candidateText) {
+        lastStatus = 502;
+        lastErrorMsg = "Gemini returned an empty response. Try clearer images or shorter instructions.";
+        continue;
+      }
+
+      let parsed;
+      try {
+        const cleaned = candidateText
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+        parsed = JSON.parse(cleaned);
+      } catch {
+        return res.status(502).json({
+          error: "Gemini response could not be parsed as valid JSON. Please try again with a smaller batch."
+        });
+      }
+
+      return res.status(200).json(sanitizeParsedOutput(parsed));
+    } catch (err) {
+      lastStatus = 500;
+      lastErrorMsg = `Request to Gemini failed: ${err?.message || "Unknown network error"}`;
+    }
   }
+
+  return res.status(lastStatus).json({ error: lastErrorMsg });
 };
