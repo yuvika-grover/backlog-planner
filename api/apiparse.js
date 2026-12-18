@@ -1,5 +1,5 @@
 // api/parse.js
-// Vercel Serverless Function (CommonJS) — Gemini 3.5 Flash-Lite Multimodal Parser
+// Vercel Serverless Function (CommonJS) — Gemini 3.5 Flash-Lite Multimodal Planner Parser
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
 const ALLOWED_MIME_PREFIXES = [
@@ -21,10 +21,20 @@ function estimateBase64Bytes(base64Str) {
   return Math.floor((clean.length * 3) / 4) - padding;
 }
 
+function isValidIsoDate(str) {
+  if (typeof str !== "string") return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str.trim())) return false;
+  const d = new Date(str.trim() + "T00:00:00");
+  return !Number.isNaN(d.getTime());
+}
+
 function sanitizeParsedOutput(raw) {
+  const start_date = isValidIsoDate(raw?.start_date) ? raw.start_date.trim() : null;
+  const deadline = isValidIsoDate(raw?.deadline) ? raw.deadline.trim() : null;
+
   const dailyHoursNum = Number(raw?.daily_hours);
   const daily_hours =
-    Number.isFinite(dailyHoursNum) && dailyHoursNum >= 1 && dailyHoursNum <= 18
+    Number.isFinite(dailyHoursNum) && dailyHoursNum >= 2 && dailyHoursNum <= 14
       ? Math.round(dailyHoursNum * 2) / 2
       : null;
 
@@ -54,7 +64,16 @@ function sanitizeParsedOutput(raw) {
     }
   }
 
-  return { daily_hours, speed_adjustments, lectures };
+  const summary = typeof raw?.summary === "string" ? raw.summary.trim() : "";
+
+  return {
+    start_date,
+    deadline,
+    daily_hours,
+    speed_adjustments,
+    summary,
+    lectures
+  };
 }
 
 module.exports = async (req, res) => {
@@ -71,7 +90,7 @@ module.exports = async (req, res) => {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.status(500).json({
-      error: "Server is missing GEMINI_API_KEY. Add it in Vercel Project Settings → Environment Variables."
+      error: "Server is missing GEMINI_API_KEY. Add it in Vercel Project Settings -> Environment Variables."
     });
   }
 
@@ -86,6 +105,7 @@ module.exports = async (req, res) => {
 
   const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
   const files = Array.isArray(body?.files) ? body.files : [];
+  const context = body?.context && typeof body.context === "object" ? body.context : {};
 
   if (!prompt && files.length === 0) {
     return res.status(400).json({
@@ -126,23 +146,45 @@ module.exports = async (req, res) => {
     });
   }
 
+  const currentStart = isValidIsoDate(context.startDate) ? context.startDate : "not set";
+  const currentDeadline = isValidIsoDate(context.deadline) ? context.deadline : "not set";
+  const currentDailyHours = Number.isFinite(Number(context.maxDailyHours))
+    ? Number(context.maxDailyHours)
+    : 6;
+  const todayIso = isValidIsoDate(context.today) ? context.today : new Date().toISOString().slice(0, 10);
+
+  const contextBlock = [
+    "Current planner settings from the student's screen:",
+    `- Today's study date: ${todayIso}`,
+    `- Selected Start Date: ${currentStart}`,
+    `- Selected Target Deadline: ${currentDeadline}`,
+    `- Selected Max Daily Hours: ${currentDailyHours}`
+  ].join("\n");
+
   const userText = prompt
-    ? `Student instructions:\n${prompt}`
-    : "Extract all pending/study lectures, their subject names, and durations in minutes from the attached files.";
+    ? `${contextBlock}\n\nStudent instructions (may be in English, Hindi, or Hinglish with typos):\n${prompt}`
+    : `${contextBlock}\n\nExtract all pending/study lectures, their subject names, and durations in minutes from the attached files.`;
+
   parts.push({ text: userText });
 
   const systemInstruction = [
-    "You are an expert study-backlog parser for a student timetable app.",
-    "The student may write in English, Hindi, or Hinglish, and may include typos, shorthand, date ranges, backlog filters (e.g., 'skip completed', 'only pending', 'ignore revision'), daily hour caps, and per-subject speed adjustments (e.g., 'DT -25 min', 'Law +10 min').",
-    "Carefully extract every relevant lecture from the attached PDFs, screenshots, photos, and text instructions.",
-    "Rules:",
-    "1. Preserve exact, clean subject names consistently across lectures and speed_adjustments.",
-    "2. Convert all durations to integer minutes (e.g., 1h 30m -> 90, 2.5 hrs -> 150). If a lecture duration is not explicitly listed, estimate 60 minutes.",
-    "3. If the student mentions a daily study cap (e.g., '6.5 hrs daily' or 'roz 8 ghante'), set daily_hours to that number; otherwise set daily_hours to null.",
-    "4. If the student mentions per-subject speed adjustments (negative = faster per lecture, positive = slower per lecture), put them in speed_adjustments. Include any other discovered subjects with value 0.",
-    "5. Follow any filters strictly (e.g., ignore rows marked Done/Completed if asked to keep only pending/backlog).",
-    "6. Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):",
-    '{"daily_hours": 6.5, "speed_adjustments": {"Subject Name": 0}, "lectures": [{"subject": "Exact Subject Name", "lecture": "Lecture title", "duration_mins": 90}]}'
+    "You are an intelligent study-backlog parser and scheduler for the No-Panic Planner web app.",
+    "The student can upload PDFs/photos/screenshots of their planner or lecture list AND write instructions in English, Hindi, or Hinglish — including typos, shorthand, or casual phrasing.",
+    "Examples of instructions you must understand accurately:",
+    "- 'is date se lecture cover karne hain' / 'start from 20 dec' -> set start_date to YYYY-MM-DD",
+    "- '31 dec tak khatam karna hai' / 'deadline 5 jan' -> set deadline to YYYY-MM-DD",
+    "- 'Lecture 12 se mera pending hai' / 'skip first 10 lectures' / 'only pending, ignore done' -> EXCLUDE earlier/completed lectures and return only the remaining backlog",
+    "- 'roz 7 ghante padhna hai' / 'daily 6.5 hrs' -> set daily_hours (range 2 to 14)",
+    "- 'DT -25 min, Law +10 min' -> put per-subject minute adjustments in speed_adjustments (negative = faster, positive = slower, 0 = raw time)",
+    "Strict rules:",
+    "1. Align your output with both the uploaded files AND the student's instructions. If instructions mention a date range, deadline, or starting lecture, obey it strictly.",
+    "2. If the student does NOT override start_date, deadline, or daily_hours in their text, return null for that field so the app keeps the student's selected screen settings.",
+    "3. Keep exact, clean, consistent subject names across lectures and speed_adjustments.",
+    "4. Convert every lecture duration to integer minutes (e.g., 1h 30m -> 90, 2.5 hrs -> 150). If missing, estimate 60.",
+    "5. Include every discovered subject in speed_adjustments (0 if not modified).",
+    "6. Add a short, clear 1-sentence 'summary' in English explaining what was imported and any filters/dates applied.",
+    "7. Return ONLY valid JSON matching this exact schema (no markdown fences, no extra text):",
+    '{"start_date": "2026-12-18", "deadline": "2026-12-31", "daily_hours": 6.5, "speed_adjustments": {"Subject Name": 0}, "summary": "Imported 24 pending lectures starting from Lecture 12.", "lectures": [{"subject": "Exact Subject Name", "lecture": "Lecture title", "duration_mins": 90}]}'
   ].join("\n");
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
