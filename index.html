@@ -1,251 +1,2111 @@
-// api/parse.js
-// Vercel Serverless Function (CommonJS) — Gemini 3.5 Flash-Lite Multimodal Planner Parser
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>No-Panic Planner — Dynamic Study Timetable</title>
+  <style>
+    * { box-sizing: border-box; }
 
-const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
-const ALLOWED_MIME_PREFIXES = [
-  "image/",
-  "application/pdf",
-  "text/plain",
-  "text/csv"
-];
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --success: #16a34a;
+      --success-bg: #ecfdf5;
+      --success-border: #86efac;
+      --warning: #d97706;
+      --warning-bg: #fffbeb;
+      --warning-border: #fcd34d;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --danger-border: #fca5a5;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 20px 25px -5px rgba(15, 23, 42, 0.14), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
+      --radius: 14px;
+      --radius-sm: 9px;
+      --bar-scheduled: #cbd5e1;
+    }
 
-function setCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-}
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1a2335;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --border: #243045;
+      --primary: #3b82f6;
+      --primary-hover: #60a5fa;
+      --primary-soft: rgba(59, 130, 246, 0.16);
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.14);
+      --success-border: rgba(34, 197, 94, 0.45);
+      --warning: #f59e0b;
+      --warning-bg: rgba(245, 158, 11, 0.14);
+      --warning-border: rgba(245, 158, 11, 0.42);
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-border: rgba(239, 68, 68, 0.42);
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      --shadow-lg: 0 20px 30px rgba(0, 0, 0, 0.55);
+      --bar-scheduled: #334155;
+    }
 
-function estimateBase64Bytes(base64Str) {
-  const clean = base64Str.replace(/\s/g, "");
-  const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
-  return Math.floor((clean.length * 3) / 4) - padding;
-}
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+    }
 
-function isValidIsoDate(str) {
-  if (typeof str !== "string") return false;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(str.trim())) return false;
-  const d = new Date(str.trim() + "T00:00:00");
-  return !Number.isNaN(d.getTime());
-}
+    .app {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 18px 18px 60px;
+    }
 
-function sanitizeParsedOutput(raw) {
-  const start_date = isValidIsoDate(raw?.start_date) ? raw.start_date.trim() : null;
-  const deadline = isValidIsoDate(raw?.deadline) ? raw.deadline.trim() : null;
+    /* Topbar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
 
-  const dailyHoursNum = Number(raw?.daily_hours);
-  const daily_hours =
-    Number.isFinite(dailyHoursNum) && dailyHoursNum >= 2 && dailyHoursNum <= 14
-      ? Math.round(dailyHoursNum * 2) / 2
-      : null;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
 
-  const speed_adjustments = {};
-  if (raw && typeof raw.speed_adjustments === "object" && !Array.isArray(raw.speed_adjustments)) {
-    for (const [k, v] of Object.entries(raw.speed_adjustments)) {
-      const subject = String(k || "").trim();
-      const delta = Number(v);
-      if (subject && Number.isFinite(delta)) {
-        speed_adjustments[subject] = Math.round(delta);
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #fff;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 0.5px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin: 0;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button, .btn {
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 8px 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      white-space: nowrap;
+    }
+
+    button:hover {
+      background: var(--surface-2);
+      border-color: var(--text-muted);
+    }
+
+    button:active { transform: translateY(1px); }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+      color: #fff;
+    }
+
+    .btn-danger {
+      color: var(--danger);
+      border-color: var(--danger-border);
+      background: var(--danger-bg);
+    }
+
+    .btn-danger:hover {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff;
+    }
+
+    /* Warning Banner */
+    .spillover-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--warning-border);
+      background: var(--warning-bg);
+      color: var(--warning);
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+
+    .spillover-banner.show { display: flex; }
+
+    /* KPIs */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 2px;
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .kpi-card.is-warn .kpi-value { color: var(--warning); }
+    .kpi-card.is-good .kpi-value { color: var(--success); }
+
+    /* Controls Bar */
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+      align-items: end;
+    }
+
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .control-group label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .control-group input[type="date"],
+    .control-group input[type="text"],
+    .control-group input[type="number"],
+    .control-group select,
+    textarea {
+      width: 100%;
+      font: inherit;
+      font-size: 13px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      outline: none;
+    }
+
+    .control-group input:focus,
+    .control-group select:focus,
+    textarea:focus {
+      border-color: var(--primary);
+    }
+
+    .control-group input[type="range"] {
+      width: 100%;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    /* Filter Pills + Tabs */
+    .toolbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .tabs {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 4px;
+      gap: 4px;
+      box-shadow: var(--shadow);
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .tab-btn:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .pill.active {
+      background: var(--primary-soft);
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    /* Empty State */
+    .empty-state {
+      background: var(--surface);
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 54px 24px;
+      text-align: center;
+      box-shadow: var(--shadow);
+    }
+
+    .empty-icon {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 14px;
+      border-radius: 16px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: grid;
+      place-items: center;
+      font-size: 24px;
+    }
+
+    .empty-state h2 { margin: 0 0 8px; font-size: 20px; }
+
+    .empty-state p {
+      margin: 0 auto 20px;
+      max-width: 520px;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+
+    .empty-actions {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* Day Cards */
+    .day-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .day-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .day-card.is-current { border-color: var(--primary); }
+    .day-card.is-spillover { border-color: var(--warning-border); }
+
+    .day-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .day-title-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .day-title { font-size: 15px; font-weight: 800; margin: 0; }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .badge-current {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .badge-spill {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border-color: var(--warning-border);
+    }
+
+    .badge-done {
+      background: var(--success-bg);
+      color: var(--success);
+      border-color: var(--success-border);
+    }
+
+    .day-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 14px;
+      border: 1px solid var(--border);
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--success);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .lanes {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+
+    .lane {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+    }
+
+    .lane-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .lecture-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 8px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      margin-bottom: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .lecture-item:last-child { margin-bottom: 0; }
+    .lecture-item:hover { border-color: var(--primary); }
+
+    .lecture-item.is-done {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+    }
+
+    .tick {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 2px solid var(--border);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+      font-size: 12px;
+      font-weight: 900;
+      color: transparent;
+      background: var(--surface);
+    }
+
+    .lecture-item.is-done .tick {
+      background: var(--success);
+      border-color: var(--success);
+      color: #fff;
+    }
+
+    .lecture-info { flex: 1; min-width: 0; }
+
+    .lecture-title {
+      font-size: 13px;
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .lecture-item.is-done .lecture-title {
+      text-decoration: line-through;
+      color: var(--text-muted);
+    }
+
+    .lecture-dur {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Table */
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .table-toolbar {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .table-wrap { overflow-x: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      background: var(--surface-2);
+    }
+
+    tr.is-done td { background: var(--success-bg); }
+
+    /* Analytics */
+    .analytics-section {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .subject-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .card h3 { margin: 0 0 12px; font-size: 15px; font-weight: 800; }
+
+    .hbar-row {
+      display: grid;
+      grid-template-columns: 95px 1fr 125px;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 9px;
+      font-size: 12px;
+    }
+
+    .hbar-row:last-child { margin-bottom: 0; }
+
+    .hbar-track {
+      height: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hbar-sched {
+      position: absolute;
+      inset: 0 auto 0 0;
+      background: var(--bar-scheduled);
+      border-radius: 999px;
+    }
+
+    .hbar-done {
+      position: absolute;
+      inset: 0 auto 0 0;
+      background: var(--success);
+      border-radius: 999px;
+    }
+
+    .vchart-legend {
+      display: flex;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+
+    .legend-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+
+    .vchart-wrap { overflow-x: auto; padding-bottom: 6px; }
+
+    .vchart {
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      min-height: 200px;
+      padding: 18px 8px 6px;
+      border-bottom: 1px solid var(--border);
+      min-width: max-content;
+    }
+
+    .vcol {
+      width: 56px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .vbars {
+      height: 150px;
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+    }
+
+    .vbar {
+      width: 18px;
+      border-radius: 5px 5px 0 0;
+      transition: height 0.25s ease;
+    }
+
+    .vbar.sched { background: var(--bar-scheduled); }
+    .vbar.done { background: var(--success); }
+
+    .vlabel {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-align: center;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 1000;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      width: 100%;
+      max-width: 600px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow-lg);
+      padding: 20px;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .modal-header h3 { margin: 0; font-size: 17px; font-weight: 800; }
+
+    .close-btn { padding: 4px 10px; font-size: 16px; line-height: 1; }
+
+    .modal-context {
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 11px;
+      margin-bottom: 12px;
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .file-drop {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      text-align: center;
+      background: var(--surface-2);
+      cursor: pointer;
+      margin-bottom: 10px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .file-drop:hover {
+      border-color: var(--primary);
+      color: var(--text);
+    }
+
+    .file-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .chip {
+      font-size: 12px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .chip button {
+      border: none;
+      background: transparent;
+      color: inherit;
+      padding: 0 2px;
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    .status-box {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+
+    .status-box.show { display: block; }
+    .status-box.error {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+    .status-box.success {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+
+    .speed-row {
+      display: grid;
+      grid-template-columns: 1fr 110px 80px;
+      gap: 10px;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .speed-row:last-child { border-bottom: none; }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin-top: 10px;
+      cursor: pointer;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      background: var(--text);
+      color: var(--bg);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 2000;
+    }
+
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 980px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 560px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .hbar-row { grid-template-columns: 78px 1fr 98px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">NP</div>
+        <div>
+          <h1 class="brand-title">No-Panic Planner</h1>
+          <p class="brand-sub">Dynamic Study Timetable</p>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="themeToggleBtn" type="button">Dark Mode</button>
+        <button id="rolloverBtn" type="button">Rollover Now</button>
+        <button id="openAiBtn" class="btn-primary" type="button">Ask Gemini</button>
+        <button id="openAddBtn" type="button">+ Add Custom Lecture</button>
+        <button id="resetBtn" class="btn-danger" type="button">Reset / Clear</button>
+      </div>
+    </header>
+
+    <!-- Spillover Banner -->
+    <div id="spilloverBanner" class="spillover-banner" role="alert">
+      <span id="spilloverText"></span>
+      <button id="spilloverFixBtn" type="button">Adjust Target</button>
+    </div>
+
+    <!-- 5 KPI Cards -->
+    <section class="kpi-grid" aria-label="Study KPIs">
+      <div class="kpi-card">
+        <div class="kpi-label">Lectures Completed</div>
+        <div class="kpi-value" id="kpiCompleted">0 / 0</div>
+        <div class="kpi-sub" id="kpiCompletedPct">0% done</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Remaining Hours</div>
+        <div class="kpi-value" id="kpiRemaining">0h 00m</div>
+        <div class="kpi-sub" id="kpiRemainingSub">Speed-adjusted</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Days Left</div>
+        <div class="kpi-value" id="kpiDaysLeft">0</div>
+        <div class="kpi-sub" id="kpiDaysRange">—</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Revised Daily Target</div>
+        <div class="kpi-value" id="kpiDailyTarget">0h 00m</div>
+        <div class="kpi-sub" id="kpiDailyCapSub">Cap: 6h / day</div>
+      </div>
+      <div class="kpi-card" id="kpiProjectedCard">
+        <div class="kpi-label">Projected Finish</div>
+        <div class="kpi-value" id="kpiProjected">—</div>
+        <div class="kpi-sub" id="kpiProjectedSub">Add lectures to project</div>
+      </div>
+    </section>
+
+    <!-- Controls Bar -->
+    <section class="controls" aria-label="Timetable Controls">
+      <div class="control-group">
+        <label for="startDateInput">Start Date</label>
+        <input id="startDateInput" type="date" />
+      </div>
+      <div class="control-group">
+        <label for="deadlineInput">Target Deadline</label>
+        <input id="deadlineInput" type="date" />
+      </div>
+      <div class="control-group">
+        <label for="maxHoursSlider">
+          <span>Max Daily Hours</span>
+          <span id="maxHoursLabel">6.0 hrs/day</span>
+        </label>
+        <input id="maxHoursSlider" type="range" min="2" max="14" step="0.5" value="6" />
+      </div>
+      <div class="control-group">
+        <label for="rolloverSelect">Day Ends At (Rollover)</label>
+        <select id="rolloverSelect">
+          <option value="0">12:00 AM</option>
+          <option value="1">1:00 AM</option>
+          <option value="2">2:00 AM</option>
+          <option value="3">3:00 AM</option>
+          <option value="4" selected>4:00 AM</option>
+          <option value="5">5:00 AM</option>
+          <option value="6">6:00 AM</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="durationModeSelect">Duration Mode</label>
+        <select id="durationModeSelect">
+          <option value="speed" selected>Speed-Adj</option>
+          <option value="raw">Raw Time</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="strategySelect">Strategy</label>
+        <select id="strategySelect">
+          <option value="balanced" selected>Balanced</option>
+          <option value="sequential">Sequential</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Subject Speed</label>
+        <button id="openSpeedBtn" type="button" style="width: 100%; justify-content: center;">Edit +/- mins</button>
+      </div>
+    </section>
+
+    <!-- Tabs & Subject Filter Pills -->
+    <div class="toolbar-row">
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="timetable" type="button" role="tab">Dynamic Timetable</button>
+        <button class="tab-btn" data-tab="lectures" type="button" role="tab">All Lectures</button>
+        <button class="tab-btn" data-tab="analytics" type="button" role="tab">Analytics</button>
+      </div>
+      <div id="subjectPills" class="pills"></div>
+    </div>
+
+    <!-- Main View Container -->
+    <main id="mainContent"></main>
+  </div>
+
+  <!-- Modal: Ask Gemini Importer -->
+  <div id="aiModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="aiModalTitle">Ask Gemini — Smart Backlog Importer</h3>
+        <button class="close-btn" data-close="aiModal" type="button">&times;</button>
+      </div>
+      <div id="aiContextSummary" class="modal-context"></div>
+      <div id="fileDrop" class="file-drop">
+        Upload PDFs, screenshots, or photos of your planner / timetable (max 6 MB each)
+        <input id="aiFileInput" type="file" multiple accept="application/pdf,image/*,text/plain,text/csv" class="hidden" />
+      </div>
+      <div id="fileChips" class="file-chips"></div>
+      <div class="control-group">
+        <label for="aiPromptInput">Instructions (English, Hindi, or Hinglish — typos allowed)</label>
+        <textarea id="aiPromptInput" rows="4" placeholder="Example: Start from 20 Dec, deadline 31 Dec. Lecture 12 se pending hai, uske pehle wale skip karo. Roz 6.5 hrs daily cap aur DT -25 min, Law +10 min..."></textarea>
+      </div>
+      <label class="checkbox-row">
+        <input id="aiReplaceCheck" type="checkbox" checked />
+        <span>Replace existing lectures (uncheck to append)</span>
+      </label>
+      <div id="aiStatus" class="status-box"></div>
+      <div class="modal-footer">
+        <button data-close="aiModal" type="button">Cancel</button>
+        <button id="aiSubmitBtn" class="btn-primary" type="button">Parse &amp; Build Timetable</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Custom Lecture -->
+  <div id="addModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="addModalTitle">Add Custom Lecture</h3>
+        <button class="close-btn" data-close="addModal" type="button">&times;</button>
+      </div>
+      <form id="addLectureForm">
+        <div class="control-group" style="margin-bottom: 12px;">
+          <label for="addSubjectInput">Subject Name</label>
+          <input id="addSubjectInput" type="text" list="subjectDatalist" placeholder="e.g., Microeconomics" required />
+          <datalist id="subjectDatalist"></datalist>
+        </div>
+        <div class="control-group" style="margin-bottom: 12px;">
+          <label for="addTitleInput">Lecture Title</label>
+          <input id="addTitleInput" type="text" placeholder="e.g., Lecture 12 — Elasticity of Demand" required />
+        </div>
+        <div class="control-group">
+          <label for="addMinsInput">Duration (minutes)</label>
+          <input id="addMinsInput" type="number" min="5" max="720" step="5" value="90" required />
+        </div>
+        <div class="modal-footer">
+          <button data-close="addModal" type="button">Cancel</button>
+          <button class="btn-primary" type="submit">Add Lecture</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Subject Speed Rules -->
+  <div id="speedModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="speedModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="speedModalTitle">Subject Speed Adjustments (+/- mins per lecture)</h3>
+        <button class="close-btn" data-close="speedModal" type="button">&times;</button>
+      </div>
+      <p style="margin: 0 0 12px; font-size: 13px; color: var(--text-muted);">
+        Negative values mean faster playback (e.g., <strong>-20</strong> trims 20 min/lecture). Positive values add buffer time (e.g., <strong>+10</strong>). Use <strong>0</strong> for raw time.
+      </p>
+      <div id="speedList"></div>
+      <div class="modal-footer">
+        <button data-close="speedModal" type="button">Cancel</button>
+        <button id="saveSpeedBtn" class="btn-primary" type="button">Save Speed Rules</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Reset Confirmation -->
+  <div id="resetModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="resetModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="resetModalTitle">Reset All Planner Data?</h3>
+        <button class="close-btn" data-close="resetModal" type="button">&times;</button>
+      </div>
+      <p style="margin: 0; font-size: 14px; color: var(--text-muted);">
+        This will permanently clear all lectures, progress checkmarks, and custom speed rules saved in this browser. Your Dark/Light theme preference will stay.
+      </p>
+      <div class="modal-footer">
+        <button data-close="resetModal" type="button">Cancel</button>
+        <button id="confirmResetBtn" class="btn-danger" type="button">Yes, Clear Everything</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const STORAGE_KEY = "npp_state_v1";
+      const THEME_KEY = "npp_theme_v1";
+      const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
+
+      function pad(n) { return String(n).padStart(2, "0"); }
+      function toIsoDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+      function parseIsoDate(iso) {
+        const [y, m, d] = (iso || "").split("-").map(Number);
+        if (!y || !m || !d) return new Date();
+        return new Date(y, m - 1, d);
       }
-    }
-  }
 
-  const lectures = [];
-  if (Array.isArray(raw?.lectures)) {
-    for (const item of raw.lectures) {
-      const subject = String(item?.subject || "General").trim() || "General";
-      const lecture = String(item?.lecture || item?.title || "").trim();
-      const duration = Math.round(Number(item?.duration_mins));
-      if (!lecture) continue;
-      lectures.push({
-        subject,
-        lecture,
-        duration_mins: Number.isFinite(duration) && duration > 0 ? duration : 60
-      });
-    }
-  }
-
-  const summary = typeof raw?.summary === "string" ? raw.summary.trim() : "";
-
-  return {
-    start_date,
-    deadline,
-    daily_hours,
-    speed_adjustments,
-    summary,
-    lectures
-  };
-}
-
-module.exports = async (req, res) => {
-  setCorsHeaders(res);
-
-  if (req.method === "OPTIONS") {
-    return res.status(200).end();
-  }
-
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed. Use POST." });
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({
-      error: "Server is missing GEMINI_API_KEY. Add it in Vercel Project Settings -> Environment Variables."
-    });
-  }
-
-  let body = req.body;
-  if (typeof body === "string") {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      return res.status(400).json({ error: "Invalid JSON request body." });
-    }
-  }
-
-  const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
-  const files = Array.isArray(body?.files) ? body.files : [];
-  const context = body?.context && typeof body.context === "object" ? body.context : {};
-
-  if (!prompt && files.length === 0) {
-    return res.status(400).json({
-      error: "Please provide instructions, at least one PDF/image file, or both."
-    });
-  }
-
-  const parts = [];
-
-  for (const file of files) {
-    const name = String(file?.name || "attachment");
-    const mimeType = String(file?.mimeType || "").toLowerCase();
-    const rawData = typeof file?.data === "string" ? file.data.trim() : "";
-
-    if (!rawData) {
-      return res.status(400).json({ error: `File "${name}" is empty or unreadable.` });
-    }
-
-    const isAllowed = ALLOWED_MIME_PREFIXES.some((prefix) => mimeType.startsWith(prefix));
-    if (!isAllowed) {
-      return res.status(400).json({
-        error: `Unsupported file type for "${name}" (${mimeType || "unknown"}). Upload PDFs, images, TXT, or CSV.`
-      });
-    }
-
-    const approxBytes = estimateBase64Bytes(rawData);
-    if (approxBytes > MAX_FILE_BYTES) {
-      return res.status(413).json({
-        error: `File "${name}" exceeds the 6 MB limit. Please compress or split it into smaller batches.`
-      });
-    }
-
-    parts.push({
-      inlineData: {
-        mimeType,
-        data: rawData
+      function isValidIso(iso) {
+        return typeof iso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(iso);
       }
-    });
-  }
 
-  const currentStart = isValidIsoDate(context.startDate) ? context.startDate : "not set";
-  const currentDeadline = isValidIsoDate(context.deadline) ? context.deadline : "not set";
-  const currentDailyHours = Number.isFinite(Number(context.maxDailyHours))
-    ? Number(context.maxDailyHours)
-    : 6;
-  const todayIso = isValidIsoDate(context.today) ? context.today : new Date().toISOString().slice(0, 10);
-
-  const contextBlock = [
-    "Current planner settings from the student's screen:",
-    `- Today's study date: ${todayIso}`,
-    `- Selected Start Date: ${currentStart}`,
-    `- Selected Target Deadline: ${currentDeadline}`,
-    `- Selected Max Daily Hours: ${currentDailyHours}`
-  ].join("\n");
-
-  const userText = prompt
-    ? `${contextBlock}\n\nStudent instructions (may be in English, Hindi, or Hinglish with typos):\n${prompt}`
-    : `${contextBlock}\n\nExtract all pending/study lectures, their subject names, and durations in minutes from the attached files.`;
-
-  parts.push({ text: userText });
-
-  const systemInstruction = [
-    "You are an intelligent study-backlog parser and scheduler for the No-Panic Planner web app.",
-    "The student can upload PDFs/photos/screenshots of their planner or lecture list AND write instructions in English, Hindi, or Hinglish — including typos, shorthand, or casual phrasing.",
-    "Examples of instructions you must understand accurately:",
-    "- 'is date se lecture cover karne hain' / 'start from 20 dec' -> set start_date to YYYY-MM-DD",
-    "- '31 dec tak khatam karna hai' / 'deadline 5 jan' -> set deadline to YYYY-MM-DD",
-    "- 'Lecture 12 se mera pending hai' / 'skip first 10 lectures' / 'only pending, ignore done' -> EXCLUDE earlier/completed lectures and return only the remaining backlog",
-    "- 'roz 7 ghante padhna hai' / 'daily 6.5 hrs' -> set daily_hours (range 2 to 14)",
-    "- 'DT -25 min, Law +10 min' -> put per-subject minute adjustments in speed_adjustments (negative = faster, positive = slower, 0 = raw time)",
-    "Strict rules:",
-    "1. Align your output with both the uploaded files AND the student's instructions. If instructions mention a date range, deadline, or starting lecture, obey it strictly.",
-    "2. If the student does NOT override start_date, deadline, or daily_hours in their text, return null for that field so the app keeps the student's selected screen settings.",
-    "3. Keep exact, clean, consistent subject names across lectures and speed_adjustments.",
-    "4. Convert every lecture duration to integer minutes (e.g., 1h 30m -> 90, 2.5 hrs -> 150). If missing, estimate 60.",
-    "5. Include every discovered subject in speed_adjustments (0 if not modified).",
-    "6. Add a short, clear 1-sentence 'summary' in English explaining what was imported and any filters/dates applied.",
-    "7. Return ONLY valid JSON matching this exact schema (no markdown fences, no extra text):",
-    '{"start_date": "2026-12-18", "deadline": "2026-12-31", "daily_hours": 6.5, "speed_adjustments": {"Subject Name": 0}, "summary": "Imported 24 pending lectures starting from Lecture 12.", "lectures": [{"subject": "Exact Subject Name", "lecture": "Lecture title", "duration_mins": 90}]}'
-  ].join("\n");
-
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const payload = {
-    systemInstruction: {
-      parts: [{ text: systemInstruction }]
-    },
-    contents: [
-      {
-        role: "user",
-        parts
+      function addDaysIso(iso, delta) {
+        const d = parseIsoDate(iso);
+        d.setDate(d.getDate() + delta);
+        return toIsoDate(d);
       }
-    ],
-    generationConfig: {
-      responseMimeType: "application/json"
-    }
-  };
 
-  try {
-    const apiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+      function diffDaysIso(fromIso, toIso) {
+        return Math.round((parseIsoDate(toIso) - parseIsoDate(fromIso)) / 86400000);
+      }
 
-    const data = await apiRes.json().catch(() => null);
+      function formatShortDate(iso) {
+        return parseIsoDate(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+      }
 
-    if (!apiRes.ok) {
-      const msg = data?.error?.message || `Gemini API returned HTTP ${apiRes.status}.`;
-      return res.status(apiRes.status).json({ error: msg });
-    }
+      function formatFullDate(iso) {
+        return parseIsoDate(iso).toLocaleDateString("en-GB", {
+          weekday: "short", day: "numeric", month: "short", year: "numeric"
+        });
+      }
 
-    const candidateText = data?.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || "")
-      .join("")
-      .trim();
+      function formatMins(mins) {
+        const m = Math.max(0, Math.round(mins));
+        return `${Math.floor(m / 60)}h ${pad(m % 60)}m`;
+      }
 
-    if (!candidateText) {
-      return res.status(502).json({
-        error: "Gemini returned an empty response. Try clearer images or shorter instructions."
+      function getEffectiveStudyDate(rolloverHour) {
+        const now = new Date();
+        const shifted = new Date(now.getTime());
+        if (shifted.getHours() < rolloverHour) {
+          shifted.setDate(shifted.getDate() - 1);
+        }
+        return toIsoDate(shifted);
+      }
+
+      function uid() {
+        return "lec_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#039;");
+      }
+
+      function createDefaultState() {
+        const today = getEffectiveStudyDate(4);
+        return {
+          startDate: today,
+          deadline: addDaysIso(today, 13),
+          maxDailyHours: 6,
+          rolloverHour: 4,
+          durationMode: "speed",
+          strategy: "balanced",
+          speedRules: {},
+          lectures: [],
+          lockedDay: { studyDay: today, lectureIds: [] }
+        };
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return createDefaultState();
+          const parsed = JSON.parse(raw);
+          const def = createDefaultState();
+          return {
+            ...def,
+            ...parsed,
+            speedRules: parsed && typeof parsed.speedRules === "object" && parsed.speedRules ? parsed.speedRules : {},
+            lectures: Array.isArray(parsed?.lectures) ? parsed.lectures : [],
+            lockedDay: parsed?.lockedDay && Array.isArray(parsed.lockedDay.lectureIds)
+              ? parsed.lockedDay
+              : { studyDay: getEffectiveStudyDate(parsed?.rolloverHour ?? 4), lectureIds: [] }
+          };
+        } catch {
+          return createDefaultState();
+        }
+      }
+
+      let state = loadState();
+      let activeTab = "timetable";
+      let subjectFilter = "ALL";
+      let searchQuery = "";
+      let selectedFiles = [];
+      let toastTimer = null;
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch {
+          showToast("Storage full — consider removing old data.");
+        }
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+      }
+
+      function applyTheme(theme) {
+        const t = theme === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", t);
+        document.getElementById("themeToggleBtn").textContent = t === "dark" ? "Light Mode" : "Dark Mode";
+        localStorage.setItem(THEME_KEY, t);
+      }
+
+      applyTheme(localStorage.getItem(THEME_KEY) || "light");
+
+      function getSubjects() {
+        const set = new Set();
+        state.lectures.forEach((l) => set.add(l.subject));
+        Object.keys(state.speedRules).forEach((s) => { if (s && s.trim()) set.add(s); });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+      }
+
+      function getEffectiveMins(lec) {
+        const raw = Math.max(5, Math.round(Number(lec.rawMins) || 60));
+        if (state.durationMode === "raw") return raw;
+        const adj = Number(state.speedRules[lec.subject] || 0);
+        return Math.max(5, raw + adj);
+      }
+
+      function orderPending(list) {
+        if (state.strategy === "sequential") return [...list];
+        const buckets = new Map();
+        for (const lec of list) {
+          if (!buckets.has(lec.subject)) buckets.set(lec.subject, []);
+          buckets.get(lec.subject).push(lec);
+        }
+        const queues = Array.from(buckets.values());
+        const out = [];
+        let added = true;
+        while (added) {
+          added = false;
+          for (const q of queues) {
+            if (q.length > 0) {
+              out.push(q.shift());
+              added = true;
+            }
+          }
+        }
+        return out;
+      }
+
+      function getAnchorStudyDay() {
+        const today = getEffectiveStudyDate(state.rolloverHour);
+        return state.startDate > today ? state.startDate : today;
+      }
+
+      function checkAutoRollover() {
+        const currentStudyDay = getEffectiveStudyDate(state.rolloverHour);
+        if (state.lockedDay.studyDay < currentStudyDay) {
+          rebuildLockedDay(currentStudyDay, false);
+        }
+      }
+
+      function rebuildLockedDay(targetStudyDay, notify) {
+        const capMins = Math.round(state.maxDailyHours * 60);
+        const pending = orderPending(state.lectures.filter((l) => !l.done));
+        const picked = [];
+        let used = 0;
+
+        for (const lec of pending) {
+          const eff = getEffectiveMins(lec);
+          if (picked.length > 0 && used + eff > capMins) continue;
+          picked.push(lec.id);
+          used += eff;
+          if (used >= capMins) break;
+        }
+
+        if (picked.length === 0 && pending.length > 0) {
+          picked.push(pending[0].id);
+        }
+
+        state.lockedDay = { studyDay: targetStudyDay, lectureIds: picked };
+        saveState();
+        if (notify) showToast("Day rolled over and future schedule rebuilt.");
+      }
+
+      function ensureLockedDayInitialized() {
+        const validIds = new Set(state.lectures.map((l) => l.id));
+        state.lockedDay.lectureIds = state.lockedDay.lectureIds.filter((id) => validIds.has(id));
+        if (state.lectures.length > 0 && state.lockedDay.lectureIds.length === 0) {
+          if (state.lectures.some((l) => !l.done)) {
+            rebuildLockedDay(getAnchorStudyDay(), false);
+          }
+        }
+      }
+
+      function buildSchedule() {
+        checkAutoRollover();
+        ensureLockedDayInitialized();
+
+        const capMins = Math.round(state.maxDailyHours * 60);
+        const studyDay = state.lockedDay.studyDay || getAnchorStudyDay();
+        const byId = new Map(state.lectures.map((l) => [l.id, l]));
+
+        const lockedLectures = state.lockedDay.lectureIds.map((id) => byId.get(id)).filter(Boolean);
+        const lockedSet = new Set(lockedLectures.map((l) => l.id));
+
+        const days = [];
+        if (lockedLectures.length > 0) {
+          days.push({
+            date: studyDay,
+            isCurrent: true,
+            isSpillover: studyDay > state.deadline,
+            lectures: lockedLectures
+          });
+        }
+
+        const futurePending = orderPending(
+          state.lectures.filter((l) => !l.done && !lockedSet.has(l.id))
+        );
+
+        let dayCursor = lockedLectures.length > 0 ? addDaysIso(studyDay, 1) : getAnchorStudyDay();
+        let bucket = [];
+        let bucketMins = 0;
+
+        for (const lec of futurePending) {
+          const eff = getEffectiveMins(lec);
+          if (bucket.length > 0 && bucketMins + eff > capMins) {
+            days.push({
+              date: dayCursor,
+              isCurrent: false,
+              isSpillover: dayCursor > state.deadline,
+              lectures: bucket
+            });
+            dayCursor = addDaysIso(dayCursor, 1);
+            bucket = [];
+            bucketMins = 0;
+          }
+          bucket.push(lec);
+          bucketMins += eff;
+        }
+
+        if (bucket.length > 0) {
+          days.push({
+            date: dayCursor,
+            isCurrent: false,
+            isSpillover: dayCursor > state.deadline,
+            lectures: bucket
+          });
+        }
+
+        return days;
+      }
+
+      function renderKPIs(schedule) {
+        const total = state.lectures.length;
+        const done = state.lectures.filter((l) => l.done).length;
+        const pct = total ? Math.round((done / total) * 100) : 0;
+
+        const remainingMins = state.lectures
+          .filter((l) => !l.done)
+          .reduce((sum, l) => sum + getEffectiveMins(l), 0);
+
+        const effectiveStart = getAnchorStudyDay();
+        const daysLeft = Math.max(0, diffDaysIso(effectiveStart, state.deadline) + 1);
+        const revisedDailyMins = daysLeft > 0 ? Math.ceil(remainingMins / daysLeft) : remainingMins;
+
+        document.getElementById("kpiCompleted").textContent = `${done} / ${total}`;
+        document.getElementById("kpiCompletedPct").textContent = `${pct}% done`;
+        document.getElementById("kpiRemaining").textContent = formatMins(remainingMins);
+        document.getElementById("kpiRemainingSub").textContent =
+          state.durationMode === "raw" ? "Raw duration" : "Speed-adjusted";
+        document.getElementById("kpiDaysLeft").textContent = String(daysLeft);
+        document.getElementById("kpiDaysRange").textContent =
+          `${formatShortDate(state.startDate)} -> ${formatShortDate(state.deadline)}`;
+        document.getElementById("kpiDailyTarget").textContent = formatMins(revisedDailyMins);
+        document.getElementById("kpiDailyCapSub").textContent =
+          `Cap: ${Number(state.maxDailyHours).toFixed(1)}h / day`;
+
+        const projCard = document.getElementById("kpiProjectedCard");
+        const projEl = document.getElementById("kpiProjected");
+        const projSub = document.getElementById("kpiProjectedSub");
+        const banner = document.getElementById("spilloverBanner");
+        const bannerText = document.getElementById("spilloverText");
+
+        projCard.classList.remove("is-warn", "is-good");
+        banner.classList.remove("show");
+
+        if (total === 0) {
+          projEl.textContent = "—";
+          projSub.textContent = "Add lectures to project";
+        } else if (remainingMins === 0) {
+          projEl.textContent = "All Done!";
+          projSub.textContent = "Zero backlog left";
+          projCard.classList.add("is-good");
+        } else if (schedule.length > 0) {
+          const lastDate = schedule[schedule.length - 1].date;
+          const spilloverDays = Math.max(0, diffDaysIso(state.deadline, lastDate));
+          projEl.textContent = formatShortDate(lastDate);
+          if (spilloverDays > 0) {
+            projSub.textContent = `+${spilloverDays} spillover day${spilloverDays > 1 ? "s" : ""}`;
+            projCard.classList.add("is-warn");
+            bannerText.textContent = `Warning: At ${Number(state.maxDailyHours).toFixed(1)} hrs/day, your schedule spills ${spilloverDays} day${spilloverDays > 1 ? "s" : ""} past ${formatFullDate(state.deadline)} (finishes ${formatFullDate(lastDate)}).`;
+            banner.classList.add("show");
+          } else {
+            projSub.textContent = "On track for deadline";
+            projCard.classList.add("is-good");
+          }
+        }
+      }
+
+      function renderPills() {
+        const subjects = getSubjects();
+        if (subjectFilter !== "ALL" && !subjects.includes(subjectFilter)) subjectFilter = "ALL";
+        const container = document.getElementById("subjectPills");
+        if (subjects.length === 0) {
+          container.innerHTML = "";
+          return;
+        }
+        let html = `<button type="button" class="pill ${subjectFilter === "ALL" ? "active" : ""}" data-subject="ALL">All Subjects (${state.lectures.length})</button>`;
+        for (const s of subjects) {
+          const count = state.lectures.filter((l) => l.subject === s).length;
+          html += `<button type="button" class="pill ${subjectFilter === s ? "active" : ""}" data-subject="${escapeHtml(s)}">${escapeHtml(s)} (${count})</button>`;
+        }
+        container.innerHTML = html;
+        container.querySelectorAll(".pill").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            subjectFilter = btn.getAttribute("data-subject");
+            render();
+          });
+        });
+
+        document.getElementById("subjectDatalist").innerHTML =
+          subjects.map((s) => `<option value="${escapeHtml(s)}"></option>`).join("");
+      }
+
+      function renderEmptyState() {
+        return `
+          <div class="empty-state">
+            <div class="empty-icon">&#128197;</div>
+            <h2>No lectures yet — start clean</h2>
+            <p>
+              Import your backlog from PDFs, screenshots, or instructions using <strong>Ask Gemini</strong>, or add your first lecture manually. Everything stays privately in your browser.
+            </p>
+            <div class="empty-actions">
+              <button type="button" class="btn-primary" id="emptyAiBtn">Ask Gemini</button>
+              <button type="button" id="emptyAddBtn">+ Add Custom Lecture</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderTimetable(schedule) {
+        if (state.lectures.length === 0) return renderEmptyState();
+        if (schedule.length === 0) {
+          return `<div class="empty-state"><h2>Everything is completed!</h2><p>All lectures are checked off. Add more or clear the planner to start a new backlog.</p></div>`;
+        }
+
+        const cards = schedule.map((day) => {
+          const filtered = subjectFilter === "ALL"
+            ? day.lectures
+            : day.lectures.filter((l) => l.subject === subjectFilter);
+          if (filtered.length === 0) return "";
+
+          const totalMins = day.lectures.reduce((s, l) => s + getEffectiveMins(l), 0);
+          const doneMins = day.lectures.filter((l) => l.done).reduce((s, l) => s + getEffectiveMins(l), 0);
+          const doneCount = day.lectures.filter((l) => l.done).length;
+          const pct = day.lectures.length ? Math.round((doneCount / day.lectures.length) * 100) : 0;
+
+          const lanesMap = new Map();
+          for (const l of filtered) {
+            if (!lanesMap.has(l.subject)) lanesMap.set(l.subject, []);
+            lanesMap.get(l.subject).push(l);
+          }
+
+          let lanesHtml = "";
+          for (const [sub, items] of lanesMap.entries()) {
+            const subMins = items.reduce((s, l) => s + getEffectiveMins(l), 0);
+            const itemsHtml = items.map((l) => {
+              const eff = getEffectiveMins(l);
+              const adjText = state.durationMode === "speed" && l.rawMins !== eff ? ` (raw ${l.rawMins}m)` : "";
+              return `
+                <div class="lecture-item ${l.done ? "is-done" : ""}" data-toggle-id="${escapeHtml(l.id)}" role="button" tabindex="0">
+                  <div class="tick">&#10003;</div>
+                  <div class="lecture-info">
+                    <div class="lecture-title">${escapeHtml(l.title)}</div>
+                    <div class="lecture-dur">${eff} min${escapeHtml(adjText)}</div>
+                  </div>
+                </div>
+              `;
+            }).join("");
+
+            lanesHtml += `
+              <div class="lane">
+                <div class="lane-header">
+                  <span>${escapeHtml(sub)}</span>
+                  <span style="color: var(--text-muted);">${formatMins(subMins)}</span>
+                </div>
+                ${itemsHtml}
+              </div>
+            `;
+          }
+
+          return `
+            <article class="day-card ${day.isCurrent ? "is-current" : ""} ${day.isSpillover ? "is-spillover" : ""}">
+              <div class="day-header">
+                <div class="day-title-wrap">
+                  <h3 class="day-title">${escapeHtml(formatFullDate(day.date))}</h3>
+                  ${day.isCurrent ? `<span class="badge badge-current">Current Study Day</span>` : ""}
+                  ${day.isSpillover ? `<span class="badge badge-spill">Spillover</span>` : ""}
+                  ${doneCount === day.lectures.length ? `<span class="badge badge-done">Completed</span>` : ""}
+                </div>
+                <div class="day-meta">
+                  ${doneCount}/${day.lectures.length} lectures · ${formatMins(doneMins)} / ${formatMins(totalMins)}
+                </div>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width: ${pct}%"></div>
+              </div>
+              <div class="lanes">${lanesHtml}</div>
+            </article>
+          `;
+        }).filter(Boolean);
+
+        return `<div class="day-list">${cards.join("") || `<div class="card">No lectures match the selected subject filter.</div>`}</div>`;
+      }
+
+      function renderLecturesTable() {
+        if (state.lectures.length === 0) return renderEmptyState();
+        const q = searchQuery.trim().toLowerCase();
+        const rows = state.lectures.filter((l) => {
+          if (subjectFilter !== "ALL" && l.subject !== subjectFilter) return false;
+          if (!q) return true;
+          return l.title.toLowerCase().includes(q) || l.subject.toLowerCase().includes(q);
+        });
+
+        return `
+          <div class="table-card">
+            <div class="table-toolbar">
+              <strong style="font-size: 14px;">Master Lecture List (${rows.length})</strong>
+              <input id="lectureSearchInput" type="text" placeholder="Search subject or title..." value="${escapeHtml(searchQuery)}" style="max-width: 260px;" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width: 96px;">Status</th>
+                    <th>Subject</th>
+                    <th>Lecture Title</th>
+                    <th>Raw</th>
+                    <th>Effective</th>
+                    <th style="width: 80px;">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((l) => {
+                    const eff = getEffectiveMins(l);
+                    return `
+                      <tr class="${l.done ? "is-done" : ""}">
+                        <td>
+                          <button type="button" data-toggle-id="${escapeHtml(l.id)}" style="padding: 4px 10px; font-size: 12px;">
+                            ${l.done ? "&#10003; Done" : "Pending"}
+                          </button>
+                        </td>
+                        <td><strong>${escapeHtml(l.subject)}</strong></td>
+                        <td>${escapeHtml(l.title)}</td>
+                        <td>${l.rawMins}m</td>
+                        <td>${eff}m</td>
+                        <td>
+                          <button type="button" class="btn-danger" data-delete-id="${escapeHtml(l.id)}" style="padding: 4px 9px; font-size: 12px;">Delete</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join("") || `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 24px;">No matching lectures.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderAnalytics(schedule) {
+        if (state.lectures.length === 0) return renderEmptyState();
+        const subjects = getSubjects();
+        const subCards = subjects.map((sub) => {
+          const items = state.lectures.filter((l) => l.subject === sub);
+          if (items.length === 0) return "";
+          const done = items.filter((l) => l.done).length;
+          const totalMins = items.reduce((s, l) => s + getEffectiveMins(l), 0);
+          const doneMins = items.filter((l) => l.done).reduce((s, l) => s + getEffectiveMins(l), 0);
+          const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+          const adj = Number(state.speedRules[sub] || 0);
+          const adjBadge = adj === 0 ? "Raw" : `${adj > 0 ? "+" : ""}${adj}m/lec`;
+          return `
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <strong>${escapeHtml(sub)}</strong>
+                <span class="badge badge-current">${escapeHtml(adjBadge)}</span>
+              </div>
+              <div style="font-size: 20px; font-weight: 800; margin-bottom: 4px;">${done} / ${items.length}</div>
+              <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
+                ${formatMins(doneMins)} / ${formatMins(totalMins)} (${pct}%)
+              </div>
+              <div class="progress-track" style="margin-bottom: 0;">
+                <div class="progress-fill" style="width: ${pct}%"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        const dayStats = schedule.map((day) => ({
+          label: formatShortDate(day.date),
+          schedMins: day.lectures.reduce((s, l) => s + getEffectiveMins(l), 0),
+          doneMins: day.lectures.filter((l) => l.done).reduce((s, l) => s + getEffectiveMins(l), 0)
+        }));
+
+        const maxMins = Math.max(60, ...dayStats.map((d) => d.schedMins));
+
+        const hbars = dayStats.map((d) => {
+          const sPct = Math.round((d.schedMins / maxMins) * 100);
+          const dPct = Math.round((d.doneMins / maxMins) * 100);
+          return `
+            <div class="hbar-row">
+              <strong>${escapeHtml(d.label)}</strong>
+              <div class="hbar-track">
+                <div class="hbar-sched" style="width: ${sPct}%"></div>
+                <div class="hbar-done" style="width: ${dPct}%"></div>
+              </div>
+              <span style="text-align:right; color:var(--text-muted);">${formatMins(d.doneMins)} / ${formatMins(d.schedMins)}</span>
+            </div>
+          `;
+        }).join("");
+
+        const vbars = dayStats.map((d) => {
+          const sH = Math.max(2, Math.round((d.schedMins / maxMins) * 145));
+          const dH = d.doneMins > 0 ? Math.max(3, Math.round((d.doneMins / maxMins) * 145)) : 0;
+          return `
+            <div class="vcol" title="${escapeHtml(d.label)}: ${formatMins(d.doneMins)} done / ${formatMins(d.schedMins)} scheduled">
+              <div class="vbars">
+                <div class="vbar sched" style="height: ${sH}px"></div>
+                <div class="vbar done" style="height: ${dH}px"></div>
+              </div>
+              <div class="vlabel">${escapeHtml(d.label)}</div>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <div class="analytics-section">
+            <div class="subject-grid">${subCards}</div>
+            <div class="card">
+              <h3>Daily Scheduled vs Completed (Progress Bars)</h3>
+              ${hbars || `<p style="color: var(--text-muted); font-size: 13px;">No scheduled days yet.</p>`}
+            </div>
+            <div class="card">
+              <h3>Scheduled vs Completed Comparison</h3>
+              <div class="vchart-legend">
+                <span><i class="legend-dot" style="background: var(--bar-scheduled);"></i>Scheduled</span>
+                <span><i class="legend-dot" style="background: var(--success);"></i>Completed</span>
+              </div>
+              <div class="vchart-wrap">
+                <div class="vchart">${vbars}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function syncControls() {
+        document.getElementById("startDateInput").value = state.startDate;
+        document.getElementById("deadlineInput").value = state.deadline;
+        document.getElementById("maxHoursSlider").value = state.maxDailyHours;
+        document.getElementById("maxHoursLabel").textContent = `${Number(state.maxDailyHours).toFixed(1)} hrs/day`;
+        document.getElementById("rolloverSelect").value = String(state.rolloverHour);
+        document.getElementById("durationModeSelect").value = state.durationMode;
+        document.getElementById("strategySelect").value = state.strategy;
+      }
+
+      function render() {
+        syncControls();
+        const schedule = buildSchedule();
+        renderKPIs(schedule);
+        renderPills();
+
+        const main = document.getElementById("mainContent");
+        if (activeTab === "timetable") {
+          main.innerHTML = renderTimetable(schedule);
+        } else if (activeTab === "lectures") {
+          main.innerHTML = renderLecturesTable();
+        } else {
+          main.innerHTML = renderAnalytics(schedule);
+        }
+
+        const emptyAiBtn = document.getElementById("emptyAiBtn");
+        if (emptyAiBtn) emptyAiBtn.addEventListener("click", () => openAiModal());
+        const emptyAddBtn = document.getElementById("emptyAddBtn");
+        if (emptyAddBtn) emptyAddBtn.addEventListener("click", () => openModal("addModal"));
+
+        main.querySelectorAll("[data-toggle-id]").forEach((el) => {
+          const toggle = () => {
+            const id = el.getAttribute("data-toggle-id");
+            const lec = state.lectures.find((x) => x.id === id);
+            if (!lec) return;
+            lec.done = !lec.done;
+            lec.doneAt = lec.done ? new Date().toISOString() : null;
+            saveState();
+            render();
+          };
+          el.addEventListener("click", toggle);
+          if (el.getAttribute("role") === "button") {
+            el.addEventListener("keydown", (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle();
+              }
+            });
+          }
+        });
+
+        main.querySelectorAll("[data-delete-id]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-delete-id");
+            state.lectures = state.lectures.filter((l) => l.id !== id);
+            state.lockedDay.lectureIds = state.lockedDay.lectureIds.filter((x) => x !== id);
+            saveState();
+            showToast("Lecture removed.");
+            render();
+          });
+        });
+
+        const searchInput = document.getElementById("lectureSearchInput");
+        if (searchInput) {
+          searchInput.addEventListener("input", (e) => {
+            searchQuery = e.target.value;
+            const pos = e.target.selectionStart;
+            render();
+            const restored = document.getElementById("lectureSearchInput");
+            if (restored) {
+              restored.focus();
+              restored.setSelectionRange(pos, pos);
+            }
+          });
+        }
+      }
+
+      function openModal(id) {
+        if (id === "speedModal") renderSpeedModal();
+        document.getElementById(id).classList.add("open");
+      }
+
+      function openAiModal() {
+        document.getElementById("aiStatus").className = "status-box";
+        document.getElementById("aiContextSummary").textContent =
+          `Using current targets: Start ${formatShortDate(state.startDate)} · Deadline ${formatShortDate(state.deadline)} · Cap ${Number(state.maxDailyHours).toFixed(1)} hrs/day. You can also override these in your instructions below.`;
+        openModal("aiModal");
+      }
+
+      function closeModal(id) {
+        document.getElementById(id).classList.remove("open");
+      }
+
+      document.querySelectorAll("[data-close]").forEach((btn) => {
+        btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
       });
-    }
 
-    let parsed;
-    try {
-      const cleaned = candidateText
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      parsed = JSON.parse(cleaned);
-    } catch {
-      return res.status(502).json({
-        error: "Gemini response could not be parsed as valid JSON. Please try again with a smaller batch."
+      document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+        backdrop.addEventListener("click", (e) => {
+          if (e.target === backdrop) backdrop.classList.remove("open");
+        });
       });
-    }
 
-    return res.status(200).json(sanitizeParsedOutput(parsed));
-  } catch (err) {
-    return res.status(500).json({
-      error: `Request to Gemini failed: ${err?.message || "Unknown network error"}`
-    });
-  }
-};
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          document.querySelectorAll(".modal-backdrop.open").forEach((m) => m.classList.remove("open"));
+        }
+      });
+
+      function renderSpeedModal() {
+        const list = document.getElementById("speedList");
+        const subjects = getSubjects();
+        if (subjects.length === 0) {
+          list.innerHTML = `<p style="color: var(--text-muted); font-size: 13px;">Add or import lectures first so your subjects appear here automatically.</p>`;
+          return;
+        }
+        list.innerHTML = subjects.map((sub) => {
+          const val = Number(state.speedRules[sub] || 0);
+          const hint = val < 0 ? "Faster" : val > 0 ? "Slower" : "Raw";
+          return `
+            <div class="speed-row">
+              <strong>${escapeHtml(sub)}</strong>
+              <input type="number" step="5" min="-180" max="180" value="${val}" data-speed-subject="${escapeHtml(sub)}" />
+              <span style="color: var(--text-muted); font-size: 12px; text-align:right;">${hint}</span>
+            </div>
+          `;
+        }).join("");
+      }
+
+      document.getElementById("saveSpeedBtn").addEventListener("click", () => {
+        document.querySelectorAll("[data-speed-subject]").forEach((input) => {
+          const sub = input.getAttribute("data-speed-subject");
+          state.speedRules[sub] = Math.round(Number(input.value) || 0);
+        });
+        saveState();
+        closeModal("speedModal");
+        showToast("Speed rules saved.");
+        render();
+      });
+
+      const fileDrop = document.getElementById("fileDrop");
+      const aiFileInput = document.getElementById("aiFileInput");
+      const fileChips = document.getElementById("fileChips");
+      const aiStatus = document.getElementById("aiStatus");
+
+      function setAiStatus(msg, type) {
+        aiStatus.textContent = msg;
+        aiStatus.className = "status-box show" + (type ? " " + type : "");
+      }
+
+      function renderFileChips() {
+        fileChips.innerHTML = selectedFiles.map((f, idx) => `
+          <span class="chip">
+            ${escapeHtml(f.name)} (${(f.size / (1024 * 1024)).toFixed(2)} MB)
+            <button type="button" data-remove-file="${idx}">&times;</button>
+          </span>
+        `).join("");
+        fileChips.querySelectorAll("[data-remove-file]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            selectedFiles.splice(Number(btn.getAttribute("data-remove-file")), 1);
+            renderFileChips();
+          });
+        });
+      }
+
+      function addFiles(fileList) {
+        for (const file of Array.from(fileList)) {
+          if (file.size > MAX_FILE_BYTES) {
+            setAiStatus(`"${file.name}" exceeds 6 MB. Please compress it or split into smaller PDFs/images.`, "error");
+            continue;
+          }
+          selectedFiles.push(file);
+        }
+        renderFileChips();
+      }
+
+      fileDrop.addEventListener("click", () => aiFileInput.click());
+      aiFileInput.addEventListener("change", (e) => {
+        addFiles(e.target.files);
+        aiFileInput.value = "";
+      });
+
+      fileDrop.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        fileDrop.style.borderColor = "var(--primary)";
+      });
+      fileDrop.addEventListener("dragleave", () => { fileDrop.style.borderColor = ""; });
+      fileDrop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        fileDrop.style.borderColor = "";
+        addFiles(e.dataTransfer.files);
+      });
+
+      function fileToBase64(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = String(reader.result || "");
+            const idx = result.indexOf(",");
+            resolve(idx >= 0 ? result.slice(idx + 1) : result);
+          };
+          reader.onerror = () => reject(new Error(`Failed to read "${file.name}".`));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      document.getElementById("aiSubmitBtn").addEventListener("click", async () => {
+        const prompt = document.getElementById("aiPromptInput").value.trim();
+        const replace = document.getElementById("aiReplaceCheck").checked;
+        const submitBtn = document.getElementById("aiSubmitBtn");
+
+        if (!prompt && selectedFiles.length === 0) {
+          setAiStatus("Please attach at least one PDF/image or write instructions.", "error");
+          return;
+        }
+
+        submitBtn.disabled = true;
+        setAiStatus("Analyzing your files and instructions with Gemini...", "");
+
+        try {
+          const encodedFiles = [];
+          for (const f of selectedFiles) {
+            const data = await fileToBase64(f);
+            encodedFiles.push({
+              name: f.name,
+              mimeType: f.type || "application/octet-stream",
+              data
+            });
+          }
+
+          const res = await fetch("/api/parse", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              files: encodedFiles,
+              context: {
+                today: getEffectiveStudyDate(state.rolloverHour),
+                startDate: state.startDate,
+                deadline: state.deadline,
+                maxDailyHours: state.maxDailyHours
+              }
+            })
+          });
+
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(data?.error || `Server error (${res.status}).`);
+          }
+
+          const incoming = Array.isArray(data?.lectures) ? data.lectures : [];
+          if (incoming.length === 0) {
+            throw new Error("No lectures were found. Try a clearer file or more specific instructions.");
+          }
+
+          if (isValidIso(data.start_date)) state.startDate = data.start_date;
+          if (isValidIso(data.deadline)) state.deadline = data.deadline;
+          if (data.daily_hours) {
+            state.maxDailyHours = Math.min(14, Math.max(2, Number(data.daily_hours)));
+          }
+
+          if (data.speed_adjustments && typeof data.speed_adjustments === "object") {
+            state.speedRules = replace
+              ? { ...data.speed_adjustments }
+              : { ...state.speedRules, ...data.speed_adjustments };
+          }
+
+          const mapped = incoming.map((item) => ({
+            id: uid(),
+            subject: String(item.subject || "General").trim() || "General",
+            title: String(item.lecture || "Untitled Lecture").trim(),
+            rawMins: Math.max(5, Math.round(Number(item.duration_mins) || 60)),
+            done: false,
+            doneAt: null
+          }));
+
+          state.lectures = replace ? mapped : [...state.lectures, ...mapped];
+          if (replace) {
+            state.lockedDay = { studyDay: getAnchorStudyDay(), lectureIds: [] };
+          }
+          rebuildLockedDay(getAnchorStudyDay(), false);
+          saveState();
+          render();
+
+          selectedFiles = [];
+          renderFileChips();
+          document.getElementById("aiPromptInput").value = "";
+
+          const msg = data.summary
+            ? `${data.summary}`
+            : `Imported ${mapped.length} lecture(s) and built your timetable.`;
+          setAiStatus(msg, "success");
+          showToast(msg);
+          setTimeout(() => closeModal("aiModal"), 1200);
+        } catch (err) {
+          setAiStatus(err?.message || "Import failed. Check your Vercel API key and file sizes.", "error");
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+
+      document.getElementById("themeToggleBtn").addEventListener("click", () => {
+        applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+
+      document.getElementById("openAiBtn").addEventListener("click", () => openAiModal());
+      document.getElementById("openAddBtn").addEventListener("click", () => openModal("addModal"));
+      document.getElementById("openSpeedBtn").addEventListener("click", () => openModal("speedModal"));
+      document.getElementById("resetBtn").addEventListener("click", () => openModal("resetModal"));
+
+      document.getElementById("confirmResetBtn").addEventListener("click", () => {
+        state = createDefaultState();
+        subjectFilter = "ALL";
+        searchQuery = "";
+        saveState();
+        closeModal("resetModal");
+        showToast("All planner data cleared.");
+        render();
+      });
+
+      document.getElementById("rolloverBtn").addEventListener("click", () => {
+        rebuildLockedDay(getEffectiveStudyDate(state.rolloverHour), true);
+        render();
+      });
+
+      document.getElementById("spilloverFixBtn").addEventListener("click", () => {
+        document.getElementById("maxHoursSlider").focus();
+      });
+
+      document.getElementById("addLectureForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const subject = document.getElementById("addSubjectInput").value.trim();
+        const title = document.getElementById("addTitleInput").value.trim();
+        const rawMins = Math.max(5, Math.round(Number(document.getElementById("addMinsInput").value) || 60));
+        if (!subject || !title) return;
+
+        state.lectures.push({ id: uid(), subject, title, rawMins, done: false, doneAt: null });
+        if (!(subject in state.speedRules)) state.speedRules[subject] = 0;
+
+        if (state.lockedDay.lectureIds.length === 0) {
+          rebuildLockedDay(getAnchorStudyDay(), false);
+        } else {
+          saveState();
+        }
+        e.target.reset();
+        document.getElementById("addMinsInput").value = 90;
+        closeModal("addModal");
+        showToast("Custom lecture added.");
+        render();
+      });
+
+      document.getElementById("startDateInput").addEventListener("change", (e) => {
+        state.startDate = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.getElementById("deadlineInput").addEventListener("change", (e) => {
+        state.deadline = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.getElementById("maxHoursSlider").addEventListener("input", (e) => {
+        state.maxDailyHours = Number(e.target.value);
+        document.getElementById("maxHoursLabel").textContent = `${state.maxDailyHours.toFixed(1)} hrs/day`;
+        saveState();
+        render();
+      });
+
+      document.getElementById("rolloverSelect").addEventListener("change", (e) => {
+        state.rolloverHour = Number(e.target.value);
+        saveState();
+        render();
+      });
+
+      document.getElementById("durationModeSelect").addEventListener("change", (e) => {
+        state.durationMode = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.getElementById("strategySelect").addEventListener("change", (e) => {
+        state.strategy = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeTab = btn.getAttribute("data-tab");
+          render();
+        });
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>
