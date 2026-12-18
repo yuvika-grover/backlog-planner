@@ -25,7 +25,7 @@
       --warning-border: #fcd34d;
       --danger: #dc2626;
       --danger-bg: #fef2f2;
-      --danger-border: #f87171;
+      --danger-border: #fca5a5;
       --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
       --shadow-lg: 0 20px 25px -5px rgba(15, 23, 42, 0.14), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
       --radius: 14px;
@@ -49,9 +49,9 @@
       --warning: #f59e0b;
       --warning-bg: rgba(245, 158, 11, 0.14);
       --warning-border: rgba(245, 158, 11, 0.42);
-      --danger: #f87171;
-      --danger-bg: rgba(220, 38, 38, 0.18);
-      --danger-border: rgba(248, 113, 113, 0.55);
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-border: rgba(239, 68, 68, 0.42);
       --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
       --shadow-lg: 0 20px 30px rgba(0, 0, 0, 0.55);
       --bar-scheduled: #334155;
@@ -182,21 +182,20 @@
       color: #fff;
     }
 
-    /* Red Spillover Alert Box */
+    /* Warning Banner */
     .spillover-banner {
       display: none;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 13px 16px;
+      padding: 12px 16px;
       border-radius: var(--radius-sm);
-      border: 1.5px solid var(--danger-border);
-      background: var(--danger-bg);
-      color: var(--danger);
-      font-size: 13.5px;
-      font-weight: 700;
+      border: 1px solid var(--warning-border);
+      background: var(--warning-bg);
+      color: var(--warning);
+      font-size: 13px;
+      font-weight: 600;
       margin-bottom: 16px;
-      box-shadow: var(--shadow);
     }
 
     .spillover-banner.show { display: flex; }
@@ -238,11 +237,7 @@
       color: var(--text-muted);
     }
 
-    .kpi-card.is-warn {
-      border-color: var(--danger-border);
-      background: var(--danger-bg);
-    }
-    .kpi-card.is-warn .kpi-value { color: var(--danger); }
+    .kpi-card.is-warn .kpi-value { color: var(--warning); }
     .kpi-card.is-good .kpi-value { color: var(--success); }
 
     /* Controls Bar */
@@ -421,10 +416,7 @@
     }
 
     .day-card.is-current { border-color: var(--primary); }
-    .day-card.is-spillover {
-      border-color: var(--danger-border);
-      background: var(--surface);
-    }
+    .day-card.is-spillover { border-color: var(--warning-border); }
 
     .day-header {
       display: flex;
@@ -459,9 +451,9 @@
     }
 
     .badge-spill {
-      background: var(--danger-bg);
-      color: var(--danger);
-      border-color: var(--danger-border);
+      background: var(--warning-bg);
+      color: var(--warning);
+      border-color: var(--warning-border);
     }
 
     .badge-done {
@@ -883,6 +875,7 @@
 
     .hidden { display: none !important; }
 
+    /* Toast */
     .toast {
       position: fixed;
       right: 18px;
@@ -933,10 +926,10 @@
       </div>
     </header>
 
-    <!-- Red Spillover Alert Box -->
+    <!-- Spillover Banner -->
     <div id="spilloverBanner" class="spillover-banner" role="alert">
       <span id="spilloverText"></span>
-      <button id="spilloverFixBtn" class="btn-danger" type="button">Adjust Daily Hours</button>
+      <button id="spilloverFixBtn" type="button">Adjust Target</button>
     </div>
 
     <!-- 5 KPI Cards -->
@@ -959,7 +952,7 @@
       <div class="kpi-card">
         <div class="kpi-label">Revised Daily Target</div>
         <div class="kpi-value" id="kpiDailyTarget">0h 00m</div>
-        <div class="kpi-sub" id="kpiDailyCapSub">Cap: 6.0h / day</div>
+        <div class="kpi-sub" id="kpiDailyCapSub">Cap: 6h / day</div>
       </div>
       <div class="kpi-card" id="kpiProjectedCard">
         <div class="kpi-label">Projected Finish</div>
@@ -1305,16 +1298,814 @@
       function checkAutoRollover() {
         const currentStudyDay = getEffectiveStudyDate(state.rolloverHour);
         if (state.lockedDay.studyDay < currentStudyDay) {
-          rebuildLockedDay(currentStudyDay, false, false);
+          rebuildLockedDay(currentStudyDay, false);
         }
       }
 
-      // When keepDoneFromToday is true, already checked-off items of today stay on today's card
-      // while pending items immediately re-pack to match the updated Max Daily Hours / Strategy / Speed.
-      function rebuildLockedDay(targetStudyDay, notify, keepDoneFromToday = false) {
+      function rebuildLockedDay(targetStudyDay, notify) {
         const capMins = Math.round(state.maxDailyHours * 60);
+        const pending = orderPending(state.lectures.filter((l) => !l.done));
+        const picked = [];
+        let used = 0;
+
+        for (const lec of pending) {
+          const eff = getEffectiveMins(lec);
+          if (picked.length > 0 && used + eff > capMins) continue;
+          picked.push(lec.id);
+          used += eff;
+          if (used >= capMins) break;
+        }
+
+        if (picked.length === 0 && pending.length > 0) {
+          picked.push(pending[0].id);
+        }
+
+        state.lockedDay = { studyDay: targetStudyDay, lectureIds: picked };
+        saveState();
+        if (notify) showToast("Day rolled over and future schedule rebuilt.");
+      }
+
+      function ensureLockedDayInitialized() {
+        const validIds = new Set(state.lectures.map((l) => l.id));
+        state.lockedDay.lectureIds = state.lockedDay.lectureIds.filter((id) => validIds.has(id));
+        if (state.lectures.length > 0 && state.lockedDay.lectureIds.length === 0) {
+          if (state.lectures.some((l) => !l.done)) {
+            rebuildLockedDay(getAnchorStudyDay(), false);
+          }
+        }
+      }
+
+      function buildSchedule() {
+        checkAutoRollover();
+        ensureLockedDayInitialized();
+
+        const capMins = Math.round(state.maxDailyHours * 60);
+        const studyDay = state.lockedDay.studyDay || getAnchorStudyDay();
         const byId = new Map(state.lectures.map((l) => [l.id, l]));
 
-        const preservedDoneIds = keepDoneFromToday
-          ? state.lockedDay.lectureIds.filter((id) => {
-              const l = byId
+        const lockedLectures = state.lockedDay.lectureIds.map((id) => byId.get(id)).filter(Boolean);
+        const lockedSet = new Set(lockedLectures.map((l) => l.id));
+
+        const days = [];
+        if (lockedLectures.length > 0) {
+          days.push({
+            date: studyDay,
+            isCurrent: true,
+            isSpillover: studyDay > state.deadline,
+            lectures: lockedLectures
+          });
+        }
+
+        const futurePending = orderPending(
+          state.lectures.filter((l) => !l.done && !lockedSet.has(l.id))
+        );
+
+        let dayCursor = lockedLectures.length > 0 ? addDaysIso(studyDay, 1) : getAnchorStudyDay();
+        let bucket = [];
+        let bucketMins = 0;
+
+        for (const lec of futurePending) {
+          const eff = getEffectiveMins(lec);
+          if (bucket.length > 0 && bucketMins + eff > capMins) {
+            days.push({
+              date: dayCursor,
+              isCurrent: false,
+              isSpillover: dayCursor > state.deadline,
+              lectures: bucket
+            });
+            dayCursor = addDaysIso(dayCursor, 1);
+            bucket = [];
+            bucketMins = 0;
+          }
+          bucket.push(lec);
+          bucketMins += eff;
+        }
+
+        if (bucket.length > 0) {
+          days.push({
+            date: dayCursor,
+            isCurrent: false,
+            isSpillover: dayCursor > state.deadline,
+            lectures: bucket
+          });
+        }
+
+        return days;
+      }
+
+      function renderKPIs(schedule) {
+        const total = state.lectures.length;
+        const done = state.lectures.filter((l) => l.done).length;
+        const pct = total ? Math.round((done / total) * 100) : 0;
+
+        const remainingMins = state.lectures
+          .filter((l) => !l.done)
+          .reduce((sum, l) => sum + getEffectiveMins(l), 0);
+
+        const effectiveStart = getAnchorStudyDay();
+        const daysLeft = Math.max(0, diffDaysIso(effectiveStart, state.deadline) + 1);
+        const revisedDailyMins = daysLeft > 0 ? Math.ceil(remainingMins / daysLeft) : remainingMins;
+
+        document.getElementById("kpiCompleted").textContent = `${done} / ${total}`;
+        document.getElementById("kpiCompletedPct").textContent = `${pct}% done`;
+        document.getElementById("kpiRemaining").textContent = formatMins(remainingMins);
+        document.getElementById("kpiRemainingSub").textContent =
+          state.durationMode === "raw" ? "Raw duration" : "Speed-adjusted";
+        document.getElementById("kpiDaysLeft").textContent = String(daysLeft);
+        document.getElementById("kpiDaysRange").textContent =
+          `${formatShortDate(state.startDate)} -> ${formatShortDate(state.deadline)}`;
+        document.getElementById("kpiDailyTarget").textContent = formatMins(revisedDailyMins);
+        document.getElementById("kpiDailyCapSub").textContent =
+          `Cap: ${Number(state.maxDailyHours).toFixed(1)}h / day`;
+
+        const projCard = document.getElementById("kpiProjectedCard");
+        const projEl = document.getElementById("kpiProjected");
+        const projSub = document.getElementById("kpiProjectedSub");
+        const banner = document.getElementById("spilloverBanner");
+        const bannerText = document.getElementById("spilloverText");
+
+        projCard.classList.remove("is-warn", "is-good");
+        banner.classList.remove("show");
+
+        if (total === 0) {
+          projEl.textContent = "—";
+          projSub.textContent = "Add lectures to project";
+        } else if (remainingMins === 0) {
+          projEl.textContent = "All Done!";
+          projSub.textContent = "Zero backlog left";
+          projCard.classList.add("is-good");
+        } else if (schedule.length > 0) {
+          const lastDate = schedule[schedule.length - 1].date;
+          const spilloverDays = Math.max(0, diffDaysIso(state.deadline, lastDate));
+          projEl.textContent = formatShortDate(lastDate);
+          if (spilloverDays > 0) {
+            projSub.textContent = `+${spilloverDays} spillover day${spilloverDays > 1 ? "s" : ""}`;
+            projCard.classList.add("is-warn");
+            bannerText.textContent = `Warning: At ${Number(state.maxDailyHours).toFixed(1)} hrs/day, your schedule spills ${spilloverDays} day${spilloverDays > 1 ? "s" : ""} past ${formatFullDate(state.deadline)} (finishes ${formatFullDate(lastDate)}).`;
+            banner.classList.add("show");
+          } else {
+            projSub.textContent = "On track for deadline";
+            projCard.classList.add("is-good");
+          }
+        }
+      }
+
+      function renderPills() {
+        const subjects = getSubjects();
+        if (subjectFilter !== "ALL" && !subjects.includes(subjectFilter)) subjectFilter = "ALL";
+        const container = document.getElementById("subjectPills");
+        if (subjects.length === 0) {
+          container.innerHTML = "";
+          return;
+        }
+        let html = `<button type="button" class="pill ${subjectFilter === "ALL" ? "active" : ""}" data-subject="ALL">All Subjects (${state.lectures.length})</button>`;
+        for (const s of subjects) {
+          const count = state.lectures.filter((l) => l.subject === s).length;
+          html += `<button type="button" class="pill ${subjectFilter === s ? "active" : ""}" data-subject="${escapeHtml(s)}">${escapeHtml(s)} (${count})</button>`;
+        }
+        container.innerHTML = html;
+        container.querySelectorAll(".pill").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            subjectFilter = btn.getAttribute("data-subject");
+            render();
+          });
+        });
+
+        document.getElementById("subjectDatalist").innerHTML =
+          subjects.map((s) => `<option value="${escapeHtml(s)}"></option>`).join("");
+      }
+
+      function renderEmptyState() {
+        return `
+          <div class="empty-state">
+            <div class="empty-icon">&#128197;</div>
+            <h2>No lectures yet — start clean</h2>
+            <p>
+              Import your backlog from PDFs, screenshots, or instructions using <strong>Ask Gemini</strong>, or add your first lecture manually. Everything stays privately in your browser.
+            </p>
+            <div class="empty-actions">
+              <button type="button" class="btn-primary" id="emptyAiBtn">Ask Gemini</button>
+              <button type="button" id="emptyAddBtn">+ Add Custom Lecture</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderTimetable(schedule) {
+        if (state.lectures.length === 0) return renderEmptyState();
+        if (schedule.length === 0) {
+          return `<div class="empty-state"><h2>Everything is completed!</h2><p>All lectures are checked off. Add more or clear the planner to start a new backlog.</p></div>`;
+        }
+
+        const cards = schedule.map((day) => {
+          const filtered = subjectFilter === "ALL"
+            ? day.lectures
+            : day.lectures.filter((l) => l.subject === subjectFilter);
+          if (filtered.length === 0) return "";
+
+          const totalMins = day.lectures.reduce((s, l) => s + getEffectiveMins(l), 0);
+          const doneMins = day.lectures.filter((l) => l.done).reduce((s, l) => s + getEffectiveMins(l), 0);
+          const doneCount = day.lectures.filter((l) => l.done).length;
+          const pct = day.lectures.length ? Math.round((doneCount / day.lectures.length) * 100) : 0;
+
+          const lanesMap = new Map();
+          for (const l of filtered) {
+            if (!lanesMap.has(l.subject)) lanesMap.set(l.subject, []);
+            lanesMap.get(l.subject).push(l);
+          }
+
+          let lanesHtml = "";
+          for (const [sub, items] of lanesMap.entries()) {
+            const subMins = items.reduce((s, l) => s + getEffectiveMins(l), 0);
+            const itemsHtml = items.map((l) => {
+              const eff = getEffectiveMins(l);
+              const adjText = state.durationMode === "speed" && l.rawMins !== eff ? ` (raw ${l.rawMins}m)` : "";
+              return `
+                <div class="lecture-item ${l.done ? "is-done" : ""}" data-toggle-id="${escapeHtml(l.id)}" role="button" tabindex="0">
+                  <div class="tick">&#10003;</div>
+                  <div class="lecture-info">
+                    <div class="lecture-title">${escapeHtml(l.title)}</div>
+                    <div class="lecture-dur">${eff} min${escapeHtml(adjText)}</div>
+                  </div>
+                </div>
+              `;
+            }).join("");
+
+            lanesHtml += `
+              <div class="lane">
+                <div class="lane-header">
+                  <span>${escapeHtml(sub)}</span>
+                  <span style="color: var(--text-muted);">${formatMins(subMins)}</span>
+                </div>
+                ${itemsHtml}
+              </div>
+            `;
+          }
+
+          return `
+            <article class="day-card ${day.isCurrent ? "is-current" : ""} ${day.isSpillover ? "is-spillover" : ""}">
+              <div class="day-header">
+                <div class="day-title-wrap">
+                  <h3 class="day-title">${escapeHtml(formatFullDate(day.date))}</h3>
+                  ${day.isCurrent ? `<span class="badge badge-current">Current Study Day</span>` : ""}
+                  ${day.isSpillover ? `<span class="badge badge-spill">Spillover</span>` : ""}
+                  ${doneCount === day.lectures.length ? `<span class="badge badge-done">Completed</span>` : ""}
+                </div>
+                <div class="day-meta">
+                  ${doneCount}/${day.lectures.length} lectures · ${formatMins(doneMins)} / ${formatMins(totalMins)}
+                </div>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width: ${pct}%"></div>
+              </div>
+              <div class="lanes">${lanesHtml}</div>
+            </article>
+          `;
+        }).filter(Boolean);
+
+        return `<div class="day-list">${cards.join("") || `<div class="card">No lectures match the selected subject filter.</div>`}</div>`;
+      }
+
+      function renderLecturesTable() {
+        if (state.lectures.length === 0) return renderEmptyState();
+        const q = searchQuery.trim().toLowerCase();
+        const rows = state.lectures.filter((l) => {
+          if (subjectFilter !== "ALL" && l.subject !== subjectFilter) return false;
+          if (!q) return true;
+          return l.title.toLowerCase().includes(q) || l.subject.toLowerCase().includes(q);
+        });
+
+        return `
+          <div class="table-card">
+            <div class="table-toolbar">
+              <strong style="font-size: 14px;">Master Lecture List (${rows.length})</strong>
+              <input id="lectureSearchInput" type="text" placeholder="Search subject or title..." value="${escapeHtml(searchQuery)}" style="max-width: 260px;" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width: 96px;">Status</th>
+                    <th>Subject</th>
+                    <th>Lecture Title</th>
+                    <th>Raw</th>
+                    <th>Effective</th>
+                    <th style="width: 80px;">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((l) => {
+                    const eff = getEffectiveMins(l);
+                    return `
+                      <tr class="${l.done ? "is-done" : ""}">
+                        <td>
+                          <button type="button" data-toggle-id="${escapeHtml(l.id)}" style="padding: 4px 10px; font-size: 12px;">
+                            ${l.done ? "&#10003; Done" : "Pending"}
+                          </button>
+                        </td>
+                        <td><strong>${escapeHtml(l.subject)}</strong></td>
+                        <td>${escapeHtml(l.title)}</td>
+                        <td>${l.rawMins}m</td>
+                        <td>${eff}m</td>
+                        <td>
+                          <button type="button" class="btn-danger" data-delete-id="${escapeHtml(l.id)}" style="padding: 4px 9px; font-size: 12px;">Delete</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join("") || `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 24px;">No matching lectures.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderAnalytics(schedule) {
+        if (state.lectures.length === 0) return renderEmptyState();
+        const subjects = getSubjects();
+        const subCards = subjects.map((sub) => {
+          const items = state.lectures.filter((l) => l.subject === sub);
+          if (items.length === 0) return "";
+          const done = items.filter((l) => l.done).length;
+          const totalMins = items.reduce((s, l) => s + getEffectiveMins(l), 0);
+          const doneMins = items.filter((l) => l.done).reduce((s, l) => s + getEffectiveMins(l), 0);
+          const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+          const adj = Number(state.speedRules[sub] || 0);
+          const adjBadge = adj === 0 ? "Raw" : `${adj > 0 ? "+" : ""}${adj}m/lec`;
+          return `
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <strong>${escapeHtml(sub)}</strong>
+                <span class="badge badge-current">${escapeHtml(adjBadge)}</span>
+              </div>
+              <div style="font-size: 20px; font-weight: 800; margin-bottom: 4px;">${done} / ${items.length}</div>
+              <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
+                ${formatMins(doneMins)} / ${formatMins(totalMins)} (${pct}%)
+              </div>
+              <div class="progress-track" style="margin-bottom: 0;">
+                <div class="progress-fill" style="width: ${pct}%"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        const dayStats = schedule.map((day) => ({
+          label: formatShortDate(day.date),
+          schedMins: day.lectures.reduce((s, l) => s + getEffectiveMins(l), 0),
+          doneMins: day.lectures.filter((l) => l.done).reduce((s, l) => s + getEffectiveMins(l), 0)
+        }));
+
+        const maxMins = Math.max(60, ...dayStats.map((d) => d.schedMins));
+
+        const hbars = dayStats.map((d) => {
+          const sPct = Math.round((d.schedMins / maxMins) * 100);
+          const dPct = Math.round((d.doneMins / maxMins) * 100);
+          return `
+            <div class="hbar-row">
+              <strong>${escapeHtml(d.label)}</strong>
+              <div class="hbar-track">
+                <div class="hbar-sched" style="width: ${sPct}%"></div>
+                <div class="hbar-done" style="width: ${dPct}%"></div>
+              </div>
+              <span style="text-align:right; color:var(--text-muted);">${formatMins(d.doneMins)} / ${formatMins(d.schedMins)}</span>
+            </div>
+          `;
+        }).join("");
+
+        const vbars = dayStats.map((d) => {
+          const sH = Math.max(2, Math.round((d.schedMins / maxMins) * 145));
+          const dH = d.doneMins > 0 ? Math.max(3, Math.round((d.doneMins / maxMins) * 145)) : 0;
+          return `
+            <div class="vcol" title="${escapeHtml(d.label)}: ${formatMins(d.doneMins)} done / ${formatMins(d.schedMins)} scheduled">
+              <div class="vbars">
+                <div class="vbar sched" style="height: ${sH}px"></div>
+                <div class="vbar done" style="height: ${dH}px"></div>
+              </div>
+              <div class="vlabel">${escapeHtml(d.label)}</div>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <div class="analytics-section">
+            <div class="subject-grid">${subCards}</div>
+            <div class="card">
+              <h3>Daily Scheduled vs Completed (Progress Bars)</h3>
+              ${hbars || `<p style="color: var(--text-muted); font-size: 13px;">No scheduled days yet.</p>`}
+            </div>
+            <div class="card">
+              <h3>Scheduled vs Completed Comparison</h3>
+              <div class="vchart-legend">
+                <span><i class="legend-dot" style="background: var(--bar-scheduled);"></i>Scheduled</span>
+                <span><i class="legend-dot" style="background: var(--success);"></i>Completed</span>
+              </div>
+              <div class="vchart-wrap">
+                <div class="vchart">${vbars}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function syncControls() {
+        document.getElementById("startDateInput").value = state.startDate;
+        document.getElementById("deadlineInput").value = state.deadline;
+        document.getElementById("maxHoursSlider").value = state.maxDailyHours;
+        document.getElementById("maxHoursLabel").textContent = `${Number(state.maxDailyHours).toFixed(1)} hrs/day`;
+        document.getElementById("rolloverSelect").value = String(state.rolloverHour);
+        document.getElementById("durationModeSelect").value = state.durationMode;
+        document.getElementById("strategySelect").value = state.strategy;
+      }
+
+      function render() {
+        syncControls();
+        const schedule = buildSchedule();
+        renderKPIs(schedule);
+        renderPills();
+
+        const main = document.getElementById("mainContent");
+        if (activeTab === "timetable") {
+          main.innerHTML = renderTimetable(schedule);
+        } else if (activeTab === "lectures") {
+          main.innerHTML = renderLecturesTable();
+        } else {
+          main.innerHTML = renderAnalytics(schedule);
+        }
+
+        const emptyAiBtn = document.getElementById("emptyAiBtn");
+        if (emptyAiBtn) emptyAiBtn.addEventListener("click", () => openAiModal());
+        const emptyAddBtn = document.getElementById("emptyAddBtn");
+        if (emptyAddBtn) emptyAddBtn.addEventListener("click", () => openModal("addModal"));
+
+        main.querySelectorAll("[data-toggle-id]").forEach((el) => {
+          const toggle = () => {
+            const id = el.getAttribute("data-toggle-id");
+            const lec = state.lectures.find((x) => x.id === id);
+            if (!lec) return;
+            lec.done = !lec.done;
+            lec.doneAt = lec.done ? new Date().toISOString() : null;
+            saveState();
+            render();
+          };
+          el.addEventListener("click", toggle);
+          if (el.getAttribute("role") === "button") {
+            el.addEventListener("keydown", (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle();
+              }
+            });
+          }
+        });
+
+        main.querySelectorAll("[data-delete-id]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-delete-id");
+            state.lectures = state.lectures.filter((l) => l.id !== id);
+            state.lockedDay.lectureIds = state.lockedDay.lectureIds.filter((x) => x !== id);
+            saveState();
+            showToast("Lecture removed.");
+            render();
+          });
+        });
+
+        const searchInput = document.getElementById("lectureSearchInput");
+        if (searchInput) {
+          searchInput.addEventListener("input", (e) => {
+            searchQuery = e.target.value;
+            const pos = e.target.selectionStart;
+            render();
+            const restored = document.getElementById("lectureSearchInput");
+            if (restored) {
+              restored.focus();
+              restored.setSelectionRange(pos, pos);
+            }
+          });
+        }
+      }
+
+      function openModal(id) {
+        if (id === "speedModal") renderSpeedModal();
+        document.getElementById(id).classList.add("open");
+      }
+
+      function openAiModal() {
+        document.getElementById("aiStatus").className = "status-box";
+        document.getElementById("aiContextSummary").textContent =
+          `Using current targets: Start ${formatShortDate(state.startDate)} · Deadline ${formatShortDate(state.deadline)} · Cap ${Number(state.maxDailyHours).toFixed(1)} hrs/day. You can also override these in your instructions below.`;
+        openModal("aiModal");
+      }
+
+      function closeModal(id) {
+        document.getElementById(id).classList.remove("open");
+      }
+
+      document.querySelectorAll("[data-close]").forEach((btn) => {
+        btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
+      });
+
+      document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+        backdrop.addEventListener("click", (e) => {
+          if (e.target === backdrop) backdrop.classList.remove("open");
+        });
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          document.querySelectorAll(".modal-backdrop.open").forEach((m) => m.classList.remove("open"));
+        }
+      });
+
+      function renderSpeedModal() {
+        const list = document.getElementById("speedList");
+        const subjects = getSubjects();
+        if (subjects.length === 0) {
+          list.innerHTML = `<p style="color: var(--text-muted); font-size: 13px;">Add or import lectures first so your subjects appear here automatically.</p>`;
+          return;
+        }
+        list.innerHTML = subjects.map((sub) => {
+          const val = Number(state.speedRules[sub] || 0);
+          const hint = val < 0 ? "Faster" : val > 0 ? "Slower" : "Raw";
+          return `
+            <div class="speed-row">
+              <strong>${escapeHtml(sub)}</strong>
+              <input type="number" step="5" min="-180" max="180" value="${val}" data-speed-subject="${escapeHtml(sub)}" />
+              <span style="color: var(--text-muted); font-size: 12px; text-align:right;">${hint}</span>
+            </div>
+          `;
+        }).join("");
+      }
+
+      document.getElementById("saveSpeedBtn").addEventListener("click", () => {
+        document.querySelectorAll("[data-speed-subject]").forEach((input) => {
+          const sub = input.getAttribute("data-speed-subject");
+          state.speedRules[sub] = Math.round(Number(input.value) || 0);
+        });
+        saveState();
+        closeModal("speedModal");
+        showToast("Speed rules saved.");
+        render();
+      });
+
+      const fileDrop = document.getElementById("fileDrop");
+      const aiFileInput = document.getElementById("aiFileInput");
+      const fileChips = document.getElementById("fileChips");
+      const aiStatus = document.getElementById("aiStatus");
+
+      function setAiStatus(msg, type) {
+        aiStatus.textContent = msg;
+        aiStatus.className = "status-box show" + (type ? " " + type : "");
+      }
+
+      function renderFileChips() {
+        fileChips.innerHTML = selectedFiles.map((f, idx) => `
+          <span class="chip">
+            ${escapeHtml(f.name)} (${(f.size / (1024 * 1024)).toFixed(2)} MB)
+            <button type="button" data-remove-file="${idx}">&times;</button>
+          </span>
+        `).join("");
+        fileChips.querySelectorAll("[data-remove-file]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            selectedFiles.splice(Number(btn.getAttribute("data-remove-file")), 1);
+            renderFileChips();
+          });
+        });
+      }
+
+      function addFiles(fileList) {
+        for (const file of Array.from(fileList)) {
+          if (file.size > MAX_FILE_BYTES) {
+            setAiStatus(`"${file.name}" exceeds 6 MB. Please compress it or split into smaller PDFs/images.`, "error");
+            continue;
+          }
+          selectedFiles.push(file);
+        }
+        renderFileChips();
+      }
+
+      fileDrop.addEventListener("click", () => aiFileInput.click());
+      aiFileInput.addEventListener("change", (e) => {
+        addFiles(e.target.files);
+        aiFileInput.value = "";
+      });
+
+      fileDrop.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        fileDrop.style.borderColor = "var(--primary)";
+      });
+      fileDrop.addEventListener("dragleave", () => { fileDrop.style.borderColor = ""; });
+      fileDrop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        fileDrop.style.borderColor = "";
+        addFiles(e.dataTransfer.files);
+      });
+
+      function fileToBase64(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = String(reader.result || "");
+            const idx = result.indexOf(",");
+            resolve(idx >= 0 ? result.slice(idx + 1) : result);
+          };
+          reader.onerror = () => reject(new Error(`Failed to read "${file.name}".`));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      document.getElementById("aiSubmitBtn").addEventListener("click", async () => {
+        const prompt = document.getElementById("aiPromptInput").value.trim();
+        const replace = document.getElementById("aiReplaceCheck").checked;
+        const submitBtn = document.getElementById("aiSubmitBtn");
+
+        if (!prompt && selectedFiles.length === 0) {
+          setAiStatus("Please attach at least one PDF/image or write instructions.", "error");
+          return;
+        }
+
+        submitBtn.disabled = true;
+        setAiStatus("Analyzing your files and instructions with Gemini...", "");
+
+        try {
+          const encodedFiles = [];
+          for (const f of selectedFiles) {
+            const data = await fileToBase64(f);
+            encodedFiles.push({
+              name: f.name,
+              mimeType: f.type || "application/octet-stream",
+              data
+            });
+          }
+
+          const res = await fetch("/api/parse", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              files: encodedFiles,
+              context: {
+                today: getEffectiveStudyDate(state.rolloverHour),
+                startDate: state.startDate,
+                deadline: state.deadline,
+                maxDailyHours: state.maxDailyHours
+              }
+            })
+          });
+
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(data?.error || `Server error (${res.status}).`);
+          }
+
+          const incoming = Array.isArray(data?.lectures) ? data.lectures : [];
+          if (incoming.length === 0) {
+            throw new Error("No lectures were found. Try a clearer file or more specific instructions.");
+          }
+
+          if (isValidIso(data.start_date)) state.startDate = data.start_date;
+          if (isValidIso(data.deadline)) state.deadline = data.deadline;
+          if (data.daily_hours) {
+            state.maxDailyHours = Math.min(14, Math.max(2, Number(data.daily_hours)));
+          }
+
+          if (data.speed_adjustments && typeof data.speed_adjustments === "object") {
+            state.speedRules = replace
+              ? { ...data.speed_adjustments }
+              : { ...state.speedRules, ...data.speed_adjustments };
+          }
+
+          const mapped = incoming.map((item) => ({
+            id: uid(),
+            subject: String(item.subject || "General").trim() || "General",
+            title: String(item.lecture || "Untitled Lecture").trim(),
+            rawMins: Math.max(5, Math.round(Number(item.duration_mins) || 60)),
+            done: false,
+            doneAt: null
+          }));
+
+          state.lectures = replace ? mapped : [...state.lectures, ...mapped];
+          if (replace) {
+            state.lockedDay = { studyDay: getAnchorStudyDay(), lectureIds: [] };
+          }
+          rebuildLockedDay(getAnchorStudyDay(), false);
+          saveState();
+          render();
+
+          selectedFiles = [];
+          renderFileChips();
+          document.getElementById("aiPromptInput").value = "";
+
+          const msg = data.summary
+            ? `${data.summary}`
+            : `Imported ${mapped.length} lecture(s) and built your timetable.`;
+          setAiStatus(msg, "success");
+          showToast(msg);
+          setTimeout(() => closeModal("aiModal"), 1200);
+        } catch (err) {
+          setAiStatus(err?.message || "Import failed. Check your Vercel API key and file sizes.", "error");
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+
+      document.getElementById("themeToggleBtn").addEventListener("click", () => {
+        applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+
+      document.getElementById("openAiBtn").addEventListener("click", () => openAiModal());
+      document.getElementById("openAddBtn").addEventListener("click", () => openModal("addModal"));
+      document.getElementById("openSpeedBtn").addEventListener("click", () => openModal("speedModal"));
+      document.getElementById("resetBtn").addEventListener("click", () => openModal("resetModal"));
+
+      document.getElementById("confirmResetBtn").addEventListener("click", () => {
+        state = createDefaultState();
+        subjectFilter = "ALL";
+        searchQuery = "";
+        saveState();
+        closeModal("resetModal");
+        showToast("All planner data cleared.");
+        render();
+      });
+
+      document.getElementById("rolloverBtn").addEventListener("click", () => {
+        rebuildLockedDay(getEffectiveStudyDate(state.rolloverHour), true);
+        render();
+      });
+
+      document.getElementById("spilloverFixBtn").addEventListener("click", () => {
+        document.getElementById("maxHoursSlider").focus();
+      });
+
+      document.getElementById("addLectureForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const subject = document.getElementById("addSubjectInput").value.trim();
+        const title = document.getElementById("addTitleInput").value.trim();
+        const rawMins = Math.max(5, Math.round(Number(document.getElementById("addMinsInput").value) || 60));
+        if (!subject || !title) return;
+
+        state.lectures.push({ id: uid(), subject, title, rawMins, done: false, doneAt: null });
+        if (!(subject in state.speedRules)) state.speedRules[subject] = 0;
+
+        if (state.lockedDay.lectureIds.length === 0) {
+          rebuildLockedDay(getAnchorStudyDay(), false);
+        } else {
+          saveState();
+        }
+        e.target.reset();
+        document.getElementById("addMinsInput").value = 90;
+        closeModal("addModal");
+        showToast("Custom lecture added.");
+        render();
+      });
+
+      document.getElementById("startDateInput").addEventListener("change", (e) => {
+        state.startDate = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.getElementById("deadlineInput").addEventListener("change", (e) => {
+        state.deadline = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.getElementById("maxHoursSlider").addEventListener("input", (e) => {
+        state.maxDailyHours = Number(e.target.value);
+        document.getElementById("maxHoursLabel").textContent = `${state.maxDailyHours.toFixed(1)} hrs/day`;
+        saveState();
+        render();
+      });
+
+      document.getElementById("rolloverSelect").addEventListener("change", (e) => {
+        state.rolloverHour = Number(e.target.value);
+        saveState();
+        render();
+      });
+
+      document.getElementById("durationModeSelect").addEventListener("change", (e) => {
+        state.durationMode = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.getElementById("strategySelect").addEventListener("change", (e) => {
+        state.strategy = e.target.value;
+        saveState();
+        render();
+      });
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeTab = btn.getAttribute("data-tab");
+          render();
+        });
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>
