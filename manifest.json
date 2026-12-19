@@ -1,0 +1,17 @@
+{
+  "name": "No-Panic Planner",
+  "short_name": "No-Panic",
+  "description": "Dynamic, AI-powered backlog study planner that adapts to your schedule.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
