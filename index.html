@@ -1404,6 +1404,12 @@
 
       function rebuildLockedDay(targetStudyDay, notify) {
         cleanInvalidPins();
+        if ((state.offDays || []).includes(targetStudyDay)) {
+          state.lockedDay = { studyDay: targetStudyDay, lectureIds: [] };
+          saveState();
+          if (notify) showToast(`${formatShortDate(targetStudyDay)} is an Off Day — lectures skipped.`);
+          return;
+        }
         const capMins = Math.round(state.maxDailyHours * 60);
         const byId = new Map(state.lectures.map((l) => [l.id, l]));
 
@@ -1480,9 +1486,11 @@
         cleanInvalidPins();
         const validIds = new Set(state.lectures.map((l) => l.id));
         state.lockedDay.lectureIds = state.lockedDay.lectureIds.filter((id) => validIds.has(id));
-        if (state.lectures.length > 0 && state.lockedDay.lectureIds.length === 0) {
+       const anchorDay = getAnchorStudyDay();
+        const offSet = new Set(state.offDays || []);
+        if (!offSet.has(anchorDay) && state.lectures.length > 0 && state.lockedDay.lectureIds.length === 0) {
           if (state.lectures.some((l) => !l.done)) {
-            rebuildLockedDay(getAnchorStudyDay(), false);
+            rebuildLockedDay(anchorDay, false);
           }
         }
       }
