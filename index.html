@@ -592,13 +592,43 @@
       flex-wrap: wrap;
     }
 
-    .pin-tag {
+   .pin-tag {
       font-size: 10px;
       font-weight: 700;
       padding: 1px 6px;
       border-radius: 999px;
       background: var(--primary-soft);
       color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .unpin-btn {
+      border: none;
+      background: transparent;
+      color: inherit;
+      padding: 0 2px;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .unpin-btn:hover {
+      background: transparent;
+      color: var(--danger);
+    }
+
+    .day-card.is-off {
+      opacity: 0.78;
+      border-style: dashed;
+      background: var(--surface-2);
+    }
+
+    .badge-off {
+      background: var(--surface-2);
+      color: var(--text-muted);
+      border-color: var(--border);
     }
 
     /* Table */
@@ -1237,7 +1267,8 @@
           durationMode: "speed",
           strategy: "balanced",
           speedRules: {},
-          pinnedDays: {},
+         pinnedDays: {},
+          offDays: [],
           lectures: [],
           lockedDay: { studyDay: today, lectureIds: [] }
         };
@@ -1254,6 +1285,7 @@
             ...parsed,
             speedRules: parsed && typeof parsed.speedRules === "object" && parsed.speedRules ? parsed.speedRules : {},
             pinnedDays: parsed && typeof parsed.pinnedDays === "object" && parsed.pinnedDays ? parsed.pinnedDays : {},
+            offDays: Array.isArray(parsed?.offDays) ? parsed.offDays.filter(isValidIso) : [],
             lectures: Array.isArray(parsed?.lectures) ? parsed.lectures : [],
             lockedDay: parsed?.lockedDay && Array.isArray(parsed.lockedDay.lectureIds)
               ? parsed.lockedDay
@@ -1399,6 +1431,39 @@
         saveState();
         if (notify) showToast("Day rolled over and future schedule rebuilt.");
       }
+      function unpinLecture(lectureId) {
+        if (!lectureId || !state.pinnedDays[lectureId]) return;
+        delete state.pinnedDays[lectureId];
+        state.lockedDay.lectureIds = state.lockedDay.lectureIds.filter((id) => id !== lectureId);
+        saveState();
+        showToast("Lecture unpinned — back to auto schedule.");
+        render();
+      }
+
+      function toggleOffDay(dateIso) {
+        if (!isValidIso(dateIso)) return;
+        const offSet = new Set(state.offDays || []);
+        const studyDay = state.lockedDay.studyDay || getAnchorStudyDay();
+
+        if (offSet.has(dateIso)) {
+          offSet.delete(dateIso);
+          state.offDays = Array.from(offSet).sort();
+          showToast(`${formatShortDate(dateIso)} is now a study day.`);
+        } else {
+          offSet.add(dateIso);
+          state.offDays = Array.from(offSet).sort();
+          for (const [id, dt] of Object.entries(state.pinnedDays)) {
+            if (dt === dateIso) delete state.pinnedDays[id];
+          }
+          if (dateIso === studyDay) {
+            state.lockedDay.lectureIds = [];
+          }
+          showToast(`${formatShortDate(dateIso)} marked as Off Day.`);
+        }
+
+        saveState();
+        render();
+      }
 
       function ensureLockedDayInitialized() {
         cleanInvalidPins();
@@ -1465,18 +1530,32 @@
           }
         }
 
+      const offSet = new Set(state.offDays || []);
         const futurePending = orderPending(
           state.lectures.filter((l) => !l.done && !todaySet.has(l.id) && !state.pinnedDays[l.id])
         );
 
         const dayMap = new Map();
-        if (lockedLectures.length > 0 || pinnedByDate.size > 0 || futurePending.length > 0) {
+        if (lockedLectures.length > 0 || pinnedByDate.size > 0 || futurePending.length > 0 || offSet.has(studyDay)) {
           dayMap.set(studyDay, {
             date: studyDay,
             isCurrent: true,
-            isSpillover: studyDay > state.deadline,
+            isSpillover: !offSet.has(studyDay) && studyDay > state.deadline,
+            isOff: offSet.has(studyDay),
             lectures: lockedLectures
           });
+        }
+
+        for (const dt of offSet) {
+          if (dt >= studyDay && !dayMap.has(dt)) {
+            dayMap.set(dt, {
+              date: dt,
+              isCurrent: dt === studyDay,
+              isSpillover: false,
+              isOff: true,
+              lectures: []
+            });
+          }
         }
 
         for (const [dt, list] of pinnedByDate.entries()) {
@@ -1493,6 +1572,10 @@
           const eff = getEffectiveMins(lec);
           let placed = false;
           while (!placed) {
+            if (offSet.has(dayCursor)) {
+              dayCursor = addDaysIso(dayCursor, 1);
+              continue;
+            }
             if (!dayMap.has(dayCursor)) {
               dayMap.set(dayCursor, {
                 date: dayCursor,
@@ -1512,8 +1595,8 @@
           }
         }
 
-        return Array.from(dayMap.values())
-          .filter((d) => d.lectures.length > 0 || d.isCurrent)
+       return Array.from(dayMap.values())
+          .filter((d) => d.lectures.length > 0 || d.isCurrent || d.isOff)
           .sort((a, b) => a.date.localeCompare(b.date));
       }
 
@@ -1640,7 +1723,9 @@
           }
 
           let lanesHtml = "";
-          if (filtered.length === 0) {
+          if (day.isOff && filtered.length === 0) {
+            lanesHtml = `<div style="font-size: 12px; color: var(--text-muted); padding: 8px 4px;">Off Day — auto-scheduled lectures skipped this date.</div>`;
+          } else if (filtered.length === 0) {
             lanesHtml = `<div style="font-size: 12px; color: var(--text-muted); padding: 8px 4px;">Drop any lecture here to move it to this date.</div>`;
           } else {
             for (const [sub, items] of lanesMap.entries()) {
@@ -1656,7 +1741,7 @@
                       <div class="lecture-title">${escapeHtml(l.title)}</div>
                       <div class="lecture-dur">
                         <span>${eff} min${escapeHtml(adjText)}</span>
-                        ${isPinned ? `<span class="pin-tag">Pinned</span>` : ""}
+                        ${isPinned ? `<span class="pin-tag">Pinned <button type="button" class="unpin-btn" data-unpin-id="${escapeHtml(l.id)}" title="Unpin lecture">&times;</button></span>` : ""}
                       </div>
                     </div>
                   </div>
@@ -1676,16 +1761,20 @@
           }
 
           return `
-            <article class="day-card ${day.isCurrent ? "is-current" : ""} ${day.isSpillover ? "is-spillover" : ""}" data-drop-date="${escapeHtml(day.date)}">
+           <article class="day-card ${day.isCurrent ? "is-current" : ""} ${day.isSpillover ? "is-spillover" : ""} ${day.isOff ? "is-off" : ""}" data-drop-date="${escapeHtml(day.date)}">
               <div class="day-header">
                 <div class="day-title-wrap">
                   <h3 class="day-title">${escapeHtml(formatFullDate(day.date))}</h3>
                   ${day.isCurrent ? `<span class="badge badge-current">Current Study Day</span>` : ""}
+                  ${day.isOff ? `<span class="badge badge-off">Off Day</span>` : ""}
                   ${day.isSpillover ? `<span class="badge badge-spill">Spillover</span>` : ""}
                   ${day.lectures.length > 0 && doneCount === day.lectures.length ? `<span class="badge badge-done">Completed</span>` : ""}
                 </div>
-                <div class="day-meta">
-                  ${doneCount}/${day.lectures.length} lectures · ${formatMins(doneMins)} / ${formatMins(totalMins)}
+                <div class="day-meta" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span>${doneCount}/${day.lectures.length} lectures · ${formatMins(doneMins)} / ${formatMins(totalMins)}</span>
+                  <button type="button" data-toggle-off-date="${escapeHtml(day.date)}" style="padding: 3px 9px; font-size: 11px;">
+                    ${day.isOff ? "Remove Off Day" : "Mark Off Day"}
+                  </button>
                 </div>
               </div>
               <div class="progress-track">
@@ -1875,6 +1964,18 @@
         const emptyAddBtn = document.getElementById("emptyAddBtn");
         if (emptyAddBtn) emptyAddBtn.addEventListener("click", () => openModal("addModal"));
 
+        main.querySelectorAll("[data-unpin-id]").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            unpinLecture(btn.getAttribute("data-unpin-id"));
+          });
+        });
+
+        main.querySelectorAll("[data-toggle-off-date]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            toggleOffDay(btn.getAttribute("data-toggle-off-date"));
+          });
+        });
         main.querySelectorAll("[data-toggle-id]").forEach((el) => {
           const toggle = () => {
             if (isDragging) return;
