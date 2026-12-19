@@ -273,6 +273,7 @@
 
     .control-group input[type="date"],
     .control-group input[type="text"],
+    .control-group input[type="password"],
     .control-group input[type="number"],
     .control-group select,
     textarea {
@@ -1062,6 +1063,13 @@
         <button class="close-btn" data-close="aiModal" type="button">&times;</button>
       </div>
       <div id="aiContextSummary" class="modal-context"></div>
+      <div class="control-group" style="margin-bottom: 12px;">
+        <label for="aiKeyInput">
+          <span>Your Gemini API Key (saved only in your browser)</span>
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color: var(--primary); text-transform: none; font-weight: 600;">Get free key</a>
+        </label>
+        <input id="aiKeyInput" type="password" placeholder="Paste your AIza... key here" autocomplete="off" />
+      </div>
       <div id="fileDrop" class="file-drop">
         Upload PDFs, screenshots, or photos of your planner / timetable (max 6 MB each)
         <input id="aiFileInput" type="file" multiple accept="application/pdf,image/*,text/plain,text/csv" class="hidden" />
@@ -1155,6 +1163,7 @@
 
       const STORAGE_KEY = "npp_state_v1";
       const THEME_KEY = "npp_theme_v1";
+      const API_KEY_STORAGE = "npp_api_key_v1";
       const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB per file
 
       function pad(n) { return String(n).padStart(2, "0"); }
@@ -1962,6 +1971,7 @@
 
       function openAiModal() {
         document.getElementById("aiStatus").className = "status-box";
+        document.getElementById("aiKeyInput").value = localStorage.getItem(API_KEY_STORAGE) || "";
         document.getElementById("aiContextSummary").textContent =
           `Using current targets: Start ${formatShortDate(state.startDate)} · Deadline ${formatShortDate(state.deadline)} · Cap ${Number(state.maxDailyHours).toFixed(1)} hrs/day. You can also override these in your instructions below.`;
         openModal("aiModal");
@@ -2085,9 +2095,16 @@
       }
 
       document.getElementById("aiSubmitBtn").addEventListener("click", async () => {
+        const userApiKey = document.getElementById("aiKeyInput").value.trim();
         const prompt = document.getElementById("aiPromptInput").value.trim();
         const replace = document.getElementById("aiReplaceCheck").checked;
         const submitBtn = document.getElementById("aiSubmitBtn");
+
+        if (!userApiKey) {
+          setAiStatus("Please paste your Gemini API key first (click 'Get free key' above).", "error");
+          return;
+        }
+        localStorage.setItem(API_KEY_STORAGE, userApiKey);
 
         if (!prompt && selectedFiles.length === 0) {
           setAiStatus("Please attach at least one PDF/image or write instructions.", "error");
@@ -2111,7 +2128,8 @@
           const res = await fetch("/api/parse", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+           body: JSON.stringify({
+              userApiKey,
               prompt,
               files: encodedFiles,
               context: {
