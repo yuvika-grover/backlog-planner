@@ -1033,6 +1033,7 @@
         <select id="strategySelect">
           <option value="balanced" selected>Balanced</option>
           <option value="sequential">Sequential</option>
+          <option value="static">Static / Manual</option>
         </select>
       </div>
       <div class="control-group">
@@ -2233,8 +2234,12 @@
         const rawMins = Math.max(5, Math.round(Number(document.getElementById("addMinsInput").value) || 60));
         if (!subject || !title) return;
 
-        state.lectures.push({ id: uid(), subject, title, rawMins, done: false, doneAt: null });
+      const newLec = { id: uid(), subject, title, rawMins, done: false, doneAt: null };
+        state.lectures.push(newLec);
         if (!(subject in state.speedRules)) state.speedRules[subject] = 0;
+        if (state.strategy === "static") {
+          state.pinnedDays[newLec.id] = getAnchorStudyDay();
+        }
 
         if (state.lockedDay.lectureIds.length === 0) {
           rebuildLockedDay(getAnchorStudyDay(), false);
@@ -2280,7 +2285,28 @@
       });
 
       document.getElementById("strategySelect").addEventListener("change", (e) => {
-        state.strategy = e.target.value;
+        const nextStrategy = e.target.value;
+        const prevStrategy = state.strategy;
+
+        if (nextStrategy === "static" && prevStrategy !== "static") {
+          const currentSchedule = buildSchedule();
+          state.pinnedDays = {};
+          for (const day of currentSchedule) {
+            for (const lec of day.lectures) {
+              state.pinnedDays[lec.id] = day.date;
+            }
+          }
+          state.strategy = "static";
+          showToast("Static mode ON — current dates locked. Drag & drop to move lectures.");
+        } else if (nextStrategy !== "static" && prevStrategy === "static") {
+          state.strategy = nextStrategy;
+          state.pinnedDays = {};
+          rebuildLockedDay(getAnchorStudyDay(), false);
+          showToast(`Auto mode ON (${nextStrategy}) — schedule rebuilt.`);
+        } else {
+          state.strategy = nextStrategy;
+        }
+
         saveState();
         render();
       });
