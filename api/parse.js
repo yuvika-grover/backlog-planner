@@ -99,10 +99,16 @@ module.exports = async (req, res) => {
     return res.status(405).json({ error: "Method not allowed. Use POST." });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+ let rawBody = req.body;
+  if (typeof rawBody === "string") {
+    try { rawBody = JSON.parse(rawBody); } catch { rawBody = {}; }
+  }
+  const userApiKey = typeof rawBody?.userApiKey === "string" ? rawBody.userApiKey.trim() : "";
+  const apiKey = userApiKey || process.env.GEMINI_API_KEY;
+
   if (!apiKey) {
-    return res.status(500).json({
-      error: "Server is missing GEMINI_API_KEY. Add it in Vercel Project Settings -> Environment Variables."
+    return res.status(400).json({
+      error: "Please enter your Gemini API key in the Ask Gemini window."
     });
   }
 
