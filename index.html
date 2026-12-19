@@ -990,6 +990,7 @@
         </div>
       </div>
       <div class="actions">
+        <button id="openGuideBtn" type="button">? Guide</button>
         <button id="themeToggleBtn" type="button">Dark Mode</button>
         <button id="rolloverBtn" type="button">Rollover Now</button>
         <button id="openAiBtn" class="btn-primary" type="button">Ask Gemini</button>
@@ -1097,6 +1098,36 @@
     <main id="mainContent"></main>
   </div>
 
+  <!-- Modal: Guide -->
+  <div id="guideModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="guideModalTitle">Quick Guide — No-Panic Planner</h3>
+        <button class="close-btn" data-close="guideModal" type="button">&times;</button>
+      </div>
+      <div class="modal-context" style="color: var(--text); line-height: 1.55;">
+        <strong>What is a Dynamic Timetable?</strong><br />
+        Unlike a rigid paper schedule, a dynamic timetable adapts to your life. Whenever you finish a lecture, adjust your daily hours, change playback speed, or take an Off Day, the planner instantly recalculates and shifts your remaining lectures to keep you on track. Zero manual rewriting needed.
+      </div>
+      <div style="font-size: 13px; line-height: 1.6; color: var(--text);">
+        <p style="margin: 0 0 8px;"><strong>How to use it</strong></p>
+        <ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px;">
+          <li><strong>Build with Ask Gemini:</strong> Paste your free Gemini API key (the Get free key link is right inside the popup), upload a PDF or photo, or type instructions in English or Hindi. Hit <strong>Parse &amp; Build Timetable</strong>. For manual entries, use <strong>+ Add Custom Lecture</strong>.</li>
+          <li><strong>Daily Target &amp; Speed:</strong> Adjust your daily limit with the <strong>Max Daily Hours</strong> slider. Use <strong>Edit +/- mins</strong> to speed up or slow down playback time per subject.</li>
+          <li><strong>Choose a Strategy:</strong> Pick <strong>Balanced</strong> to mix subjects, <strong>Sequential</strong> to finish one subject at a time, or <strong>Static / Manual</strong> to freeze your timetable so nothing shifts on its own.</li>
+          <li><strong>Drag &amp; Drop + Pin/Unpin:</strong> Drag any lecture to another date to lock (<strong>Pin</strong>) it there. Click <strong>&times;</strong> on the tag to unpin and send it back to automatic scheduling.</li>
+          <li><strong>Take an Off Day:</strong> Click <strong>Mark Off Day</strong> on any date card to skip it. Your lectures shift to the next available days automatically. Click <strong>Remove Off Day</strong> to restore it.</li>
+          <li><strong>Track &amp; Stay Private:</strong> Tick off completed lectures and check your progress in the <strong>Analytics</strong> tab. All data and your API key stay strictly in your browser, with no login required.</li>
+        </ul>
+        <p style="margin: 14px 0 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--primary-soft); color: var(--text); font-size: 12.5px;">
+          Do not get overwhelmed by the interface if it feels tricky at first. Feel free to share your feedback on Telegram: <strong>@groveryuvika</strong>
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" data-close="guideModal" type="button">Got it</button>
+      </div>
+    </div>
+  </div>
   <!-- Modal: Ask Gemini Importer -->
   <div id="aiModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
     <div class="modal">
@@ -2340,6 +2371,7 @@
         applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
       });
 
+      document.getElementById("openGuideBtn").addEventListener("click", () => openModal("guideModal"));
       document.getElementById("openAiBtn").addEventListener("click", () => openAiModal());
       document.getElementById("openAddBtn").addEventListener("click", () => openModal("addModal"));
       document.getElementById("openSpeedBtn").addEventListener("click", () => openModal("speedModal"));
